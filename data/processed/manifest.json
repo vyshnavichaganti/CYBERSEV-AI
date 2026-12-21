@@ -1,0 +1,24 @@
+{
+  "source_dataset": "NVD API 2.0 Historical CVSS v3.1 Feeds",
+  "pipeline_version": "1.0.0",
+  "target_mapping": {
+    "LOW": 0,
+    "MEDIUM": 1,
+    "HIGH": 2,
+    "CRITICAL": 3
+  },
+  "records": {
+    "total_usable": 11451,
+    "train_count": 4021,
+    "val_count": 1796,
+    "test_count": 5634
+  },
+  "feature_dimensions": {
+    "config_A_word_tfidf": 10000,
+    "config_B_char_tfidf": 15000,
+    "cpe_structured_features": 267,
+    "config_C_combined": 10267
+  },
+  "train_fitting_enforced": true,
+  "target_leakage_checks_passed": true
+}

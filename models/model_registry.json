@@ -1,0 +1,743 @@
+{
+  "winning_model": {
+    "exp_id": "exp3_lr_combined_balanced",
+    "model_name": "Logistic Regression (Text + CPE, Class-Weighted)",
+    "config": "Config C (Word TF-IDF + CPE)",
+    "selection_metric": "Validation Macro F1",
+    "val_macro_f1": 0.5017,
+    "test_macro_f1": 0.4842,
+    "test_accuracy": 0.6234,
+    "test_balanced_accuracy": 0.467,
+    "test_weighted_f1": 0.6187,
+    "test_ordinal_mae": 0.4253,
+    "test_per_class": {
+      "LOW": {
+        "precision": 0.3571,
+        "recall": 0.101,
+        "f1": 0.1575,
+        "support": 99
+      },
+      "MEDIUM": {
+        "precision": 0.7124,
+        "recall": 0.7107,
+        "f1": 0.7115,
+        "support": 2506
+      },
+      "HIGH": {
+        "precision": 0.5589,
+        "recall": 0.6309,
+        "f1": 0.5927,
+        "support": 2105
+      },
+      "CRITICAL": {
+        "precision": 0.5384,
+        "recall": 0.4253,
+        "f1": 0.4752,
+        "support": 924
+      }
+    },
+    "artifact_path": "D:\\CYBERSEV-AI\\models\\exp3_lr_combined_balanced.joblib"
+  },
+  "all_experiments_leaderboard": [
+    {
+      "exp_id": "exp3_lr_combined_balanced",
+      "model_name": "Logistic Regression (Text + CPE, Class-Weighted)",
+      "config": "Config C (Word TF-IDF + CPE)",
+      "val_macro_f1": 0.5017,
+      "val_bal_acc": 0.5058,
+      "val_weighted_f1": 0.5969,
+      "val_low_f1": 0.3056,
+      "val_crit_f1": 0.4486,
+      "val_ordinal_mae": 0.4482,
+      "val_metrics": {
+        "accuracy": 0.5958,
+        "balanced_accuracy": 0.5058,
+        "macro_f1": 0.5017,
+        "weighted_f1": 0.5969,
+        "ordinal_mae": 0.4482,
+        "per_class": {
+          "LOW": {
+            "precision": 0.275,
+            "recall": 0.3438,
+            "f1": 0.3056,
+            "support": 64
+          },
+          "MEDIUM": {
+            "precision": 0.6889,
+            "recall": 0.6099,
+            "f1": 0.647,
+            "support": 846
+          },
+          "HIGH": {
+            "precision": 0.5634,
+            "recall": 0.6545,
+            "f1": 0.6055,
+            "support": 686
+          },
+          "CRITICAL": {
+            "precision": 0.4882,
+            "recall": 0.415,
+            "f1": 0.4486,
+            "support": 200
+          }
+        },
+        "confusion_matrix": [
+          [
+            22,
+            31,
+            11,
+            0
+          ],
+          [
+            50,
+            516,
+            264,
+            16
+          ],
+          [
+            1,
+            165,
+            449,
+            71
+          ],
+          [
+            7,
+            37,
+            73,
+            83
+          ]
+        ]
+      }
+    },
+    {
+      "exp_id": "exp6_lgb_combined",
+      "model_name": "LightGBM Classifier (Text + CPE)",
+      "config": "Config C (Word TF-IDF + CPE)",
+      "val_macro_f1": 0.4968,
+      "val_bal_acc": 0.4921,
+      "val_weighted_f1": 0.5608,
+      "val_low_f1": 0.434,
+      "val_crit_f1": 0.3849,
+      "val_ordinal_mae": 0.4983,
+      "val_metrics": {
+        "accuracy": 0.5546,
+        "balanced_accuracy": 0.4921,
+        "macro_f1": 0.4968,
+        "weighted_f1": 0.5608,
+        "ordinal_mae": 0.4983,
+        "per_class": {
+          "LOW": {
+            "precision": 0.5476,
+            "recall": 0.3594,
+            "f1": 0.434,
+            "support": 64
+          },
+          "MEDIUM": {
+            "precision": 0.6911,
+            "recall": 0.5792,
+            "f1": 0.6302,
+            "support": 846
+          },
+          "HIGH": {
+            "precision": 0.5098,
+            "recall": 0.57,
+            "f1": 0.5382,
+            "support": 686
+          },
+          "CRITICAL": {
+            "precision": 0.3309,
+            "recall": 0.46,
+            "f1": 0.3849,
+            "support": 200
+          }
+        },
+        "confusion_matrix": [
+          [
+            23,
+            29,
+            11,
+            1
+          ],
+          [
+            18,
+            490,
+            283,
+            55
+          ],
+          [
+            1,
+            164,
+            391,
+            130
+          ],
+          [
+            0,
+            26,
+            82,
+            92
+          ]
+        ]
+      }
+    },
+    {
+      "exp_id": "exp1b_lr_word_balanced",
+      "model_name": "Logistic Regression (Word TF-IDF, Class-Weighted)",
+      "config": "Config A (Word TF-IDF)",
+      "val_macro_f1": 0.4876,
+      "val_bal_acc": 0.5242,
+      "val_weighted_f1": 0.5797,
+      "val_low_f1": 0.3067,
+      "val_crit_f1": 0.4359,
+      "val_ordinal_mae": 0.4933,
+      "val_metrics": {
+        "accuracy": 0.5685,
+        "balanced_accuracy": 0.5242,
+        "macro_f1": 0.4876,
+        "weighted_f1": 0.5797,
+        "ordinal_mae": 0.4933,
+        "per_class": {
+          "LOW": {
+            "precision": 0.2674,
+            "recall": 0.3594,
+            "f1": 0.3067,
+            "support": 64
+          },
+          "MEDIUM": {
+            "precision": 0.7412,
+            "recall": 0.5957,
+            "f1": 0.6606,
+            "support": 846
+          },
+          "HIGH": {
+            "precision": 0.5482,
+            "recall": 0.5466,
+            "f1": 0.5474,
+            "support": 686
+          },
+          "CRITICAL": {
+            "precision": 0.3439,
+            "recall": 0.595,
+            "f1": 0.4359,
+            "support": 200
+          }
+        },
+        "confusion_matrix": [
+          [
+            23,
+            14,
+            25,
+            2
+          ],
+          [
+            60,
+            504,
+            233,
+            49
+          ],
+          [
+            3,
+            132,
+            375,
+            176
+          ],
+          [
+            0,
+            30,
+            51,
+            119
+          ]
+        ]
+      }
+    },
+    {
+      "exp_id": "exp7_ordinal_regressor",
+      "model_name": "Ordinal Thresholding Regressor",
+      "config": "Config C (Word TF-IDF + CPE)",
+      "val_macro_f1": 0.4852,
+      "val_bal_acc": 0.4715,
+      "val_weighted_f1": 0.5814,
+      "val_low_f1": 0.3363,
+      "val_crit_f1": 0.3624,
+      "val_ordinal_mae": 0.4393,
+      "val_metrics": {
+        "accuracy": 0.5924,
+        "balanced_accuracy": 0.4715,
+        "macro_f1": 0.4852,
+        "weighted_f1": 0.5814,
+        "ordinal_mae": 0.4393,
+        "per_class": {
+          "LOW": {
+            "precision": 0.3878,
+            "recall": 0.2969,
+            "f1": 0.3363,
+            "support": 64
+          },
+          "MEDIUM": {
+            "precision": 0.7706,
+            "recall": 0.5083,
+            "f1": 0.6125,
+            "support": 846
+          },
+          "HIGH": {
+            "precision": 0.5109,
+            "recall": 0.8207,
+            "f1": 0.6298,
+            "support": 686
+          },
+          "CRITICAL": {
+            "precision": 0.5977,
+            "recall": 0.26,
+            "f1": 0.3624,
+            "support": 200
+          }
+        },
+        "confusion_matrix": [
+          [
+            19,
+            15,
+            30,
+            0
+          ],
+          [
+            29,
+            430,
+            379,
+            8
+          ],
+          [
+            0,
+            96,
+            563,
+            27
+          ],
+          [
+            1,
+            17,
+            130,
+            52
+          ]
+        ]
+      }
+    },
+    {
+      "exp_id": "exp2_lr_char_balanced",
+      "model_name": "Logistic Regression (Char TF-IDF, Class-Weighted)",
+      "config": "Config B (Char TF-IDF)",
+      "val_macro_f1": 0.4834,
+      "val_bal_acc": 0.5232,
+      "val_weighted_f1": 0.5887,
+      "val_low_f1": 0.3007,
+      "val_crit_f1": 0.4,
+      "val_ordinal_mae": 0.4905,
+      "val_metrics": {
+        "accuracy": 0.5746,
+        "balanced_accuracy": 0.5232,
+        "macro_f1": 0.4834,
+        "weighted_f1": 0.5887,
+        "ordinal_mae": 0.4905,
+        "per_class": {
+          "LOW": {
+            "precision": 0.2584,
+            "recall": 0.3594,
+            "f1": 0.3007,
+            "support": 64
+          },
+          "MEDIUM": {
+            "precision": 0.759,
+            "recall": 0.6513,
+            "f1": 0.701,
+            "support": 846
+          },
+          "HIGH": {
+            "precision": 0.5721,
+            "recall": 0.4971,
+            "f1": 0.532,
+            "support": 686
+          },
+          "CRITICAL": {
+            "precision": 0.3039,
+            "recall": 0.585,
+            "f1": 0.4,
+            "support": 200
+          }
+        },
+        "confusion_matrix": [
+          [
+            23,
+            13,
+            25,
+            3
+          ],
+          [
+            64,
+            551,
+            169,
+            62
+          ],
+          [
+            2,
+            140,
+            341,
+            203
+          ],
+          [
+            0,
+            22,
+            61,
+            117
+          ]
+        ]
+      }
+    },
+    {
+      "exp_id": "exp5a_xgb_word",
+      "model_name": "XGBoost Classifier (Word TF-IDF)",
+      "config": "Config A (Word TF-IDF)",
+      "val_macro_f1": 0.4786,
+      "val_bal_acc": 0.5115,
+      "val_weighted_f1": 0.5448,
+      "val_low_f1": 0.374,
+      "val_crit_f1": 0.4078,
+      "val_ordinal_mae": 0.5523,
+      "val_metrics": {
+        "accuracy": 0.5323,
+        "balanced_accuracy": 0.5115,
+        "macro_f1": 0.4786,
+        "weighted_f1": 0.5448,
+        "ordinal_mae": 0.5523,
+        "per_class": {
+          "LOW": {
+            "precision": 0.3898,
+            "recall": 0.3594,
+            "f1": 0.374,
+            "support": 64
+          },
+          "MEDIUM": {
+            "precision": 0.7522,
+            "recall": 0.4988,
+            "f1": 0.5999,
+            "support": 846
+          },
+          "HIGH": {
+            "precision": 0.5059,
+            "recall": 0.5627,
+            "f1": 0.5328,
+            "support": 686
+          },
+          "CRITICAL": {
+            "precision": 0.3027,
+            "recall": 0.625,
+            "f1": 0.4078,
+            "support": 200
+          }
+        },
+        "confusion_matrix": [
+          [
+            23,
+            13,
+            26,
+            2
+          ],
+          [
+            31,
+            422,
+            296,
+            97
+          ],
+          [
+            4,
+            107,
+            386,
+            189
+          ],
+          [
+            1,
+            19,
+            55,
+            125
+          ]
+        ]
+      }
+    },
+    {
+      "exp_id": "exp5b_xgb_combined",
+      "model_name": "XGBoost Classifier (Text + CPE)",
+      "config": "Config C (Word TF-IDF + CPE)",
+      "val_macro_f1": 0.4763,
+      "val_bal_acc": 0.5075,
+      "val_weighted_f1": 0.5398,
+      "val_low_f1": 0.3622,
+      "val_crit_f1": 0.4278,
+      "val_ordinal_mae": 0.5462,
+      "val_metrics": {
+        "accuracy": 0.5295,
+        "balanced_accuracy": 0.5075,
+        "macro_f1": 0.4763,
+        "weighted_f1": 0.5398,
+        "ordinal_mae": 0.5462,
+        "per_class": {
+          "LOW": {
+            "precision": 0.3651,
+            "recall": 0.3594,
+            "f1": 0.3622,
+            "support": 64
+          },
+          "MEDIUM": {
+            "precision": 0.7337,
+            "recall": 0.5047,
+            "f1": 0.598,
+            "support": 846
+          },
+          "HIGH": {
+            "precision": 0.4871,
+            "recall": 0.551,
+            "f1": 0.5171,
+            "support": 686
+          },
+          "CRITICAL": {
+            "precision": 0.328,
+            "recall": 0.615,
+            "f1": 0.4278,
+            "support": 200
+          }
+        },
+        "confusion_matrix": [
+          [
+            23,
+            8,
+            31,
+            2
+          ],
+          [
+            34,
+            427,
+            313,
+            72
+          ],
+          [
+            6,
+            124,
+            378,
+            178
+          ],
+          [
+            0,
+            23,
+            54,
+            123
+          ]
+        ]
+      }
+    },
+    {
+      "exp_id": "exp1a_lr_word_unweighted",
+      "model_name": "Logistic Regression (Word TF-IDF, Unweighted)",
+      "config": "Config A (Word TF-IDF)",
+      "val_macro_f1": 0.4342,
+      "val_bal_acc": 0.4288,
+      "val_weighted_f1": 0.6166,
+      "val_low_f1": 0.0,
+      "val_crit_f1": 0.4013,
+      "val_ordinal_mae": 0.3959,
+      "val_metrics": {
+        "accuracy": 0.6342,
+        "balanced_accuracy": 0.4288,
+        "macro_f1": 0.4342,
+        "weighted_f1": 0.6166,
+        "ordinal_mae": 0.3959,
+        "per_class": {
+          "LOW": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 64
+          },
+          "MEDIUM": {
+            "precision": 0.7114,
+            "recall": 0.6761,
+            "f1": 0.6933,
+            "support": 846
+          },
+          "HIGH": {
+            "precision": 0.5677,
+            "recall": 0.7391,
+            "f1": 0.6422,
+            "support": 686
+          },
+          "CRITICAL": {
+            "precision": 0.6061,
+            "recall": 0.3,
+            "f1": 0.4013,
+            "support": 200
+          }
+        },
+        "confusion_matrix": [
+          [
+            0,
+            51,
+            13,
+            0
+          ],
+          [
+            0,
+            572,
+            270,
+            4
+          ],
+          [
+            0,
+            144,
+            507,
+            35
+          ],
+          [
+            0,
+            37,
+            103,
+            60
+          ]
+        ]
+      }
+    },
+    {
+      "exp_id": "exp4_rf_combined",
+      "model_name": "Random Forest Classifier (Config C)",
+      "config": "Config C (Word TF-IDF + CPE)",
+      "val_macro_f1": 0.399,
+      "val_bal_acc": 0.415,
+      "val_weighted_f1": 0.5258,
+      "val_low_f1": 0.0256,
+      "val_crit_f1": 0.4587,
+      "val_ordinal_mae": 0.4939,
+      "val_metrics": {
+        "accuracy": 0.5329,
+        "balanced_accuracy": 0.415,
+        "macro_f1": 0.399,
+        "weighted_f1": 0.5258,
+        "ordinal_mae": 0.4939,
+        "per_class": {
+          "LOW": {
+            "precision": 0.0714,
+            "recall": 0.0156,
+            "f1": 0.0256,
+            "support": 64
+          },
+          "MEDIUM": {
+            "precision": 0.7339,
+            "recall": 0.4433,
+            "f1": 0.5527,
+            "support": 846
+          },
+          "HIGH": {
+            "precision": 0.4647,
+            "recall": 0.7012,
+            "f1": 0.559,
+            "support": 686
+          },
+          "CRITICAL": {
+            "precision": 0.4237,
+            "recall": 0.5,
+            "f1": 0.4587,
+            "support": 200
+          }
+        },
+        "confusion_matrix": [
+          [
+            1,
+            41,
+            21,
+            1
+          ],
+          [
+            13,
+            375,
+            445,
+            13
+          ],
+          [
+            0,
+            83,
+            481,
+            122
+          ],
+          [
+            0,
+            12,
+            88,
+            100
+          ]
+        ]
+      }
+    },
+    {
+      "exp_id": "exp0_dummy_majority",
+      "model_name": "Dummy Classifier (Majority Class)",
+      "config": "Majority Class",
+      "val_macro_f1": 0.1382,
+      "val_bal_acc": 0.25,
+      "val_weighted_f1": 0.2111,
+      "val_low_f1": 0.0,
+      "val_crit_f1": 0.0,
+      "val_ordinal_mae": 0.6537,
+      "val_metrics": {
+        "accuracy": 0.382,
+        "balanced_accuracy": 0.25,
+        "macro_f1": 0.1382,
+        "weighted_f1": 0.2111,
+        "ordinal_mae": 0.6537,
+        "per_class": {
+          "LOW": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 64
+          },
+          "MEDIUM": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 846
+          },
+          "HIGH": {
+            "precision": 0.382,
+            "recall": 1.0,
+            "f1": 0.5528,
+            "support": 686
+          },
+          "CRITICAL": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 200
+          }
+        },
+        "confusion_matrix": [
+          [
+            0,
+            0,
+            64,
+            0
+          ],
+          [
+            0,
+            0,
+            846,
+            0
+          ],
+          [
+            0,
+            0,
+            686,
+            0
+          ],
+          [
+            0,
+            0,
+            200,
+            0
+          ]
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+experiment_id,experiment_name,policy_ndcg_at_10,policy_precision_at_10,kev_captured_at_10,observed_ndcg_diff,experiment_classification,finding_summary
+full_contextual_model,1. Full Contextual Model,0.8887,0.8,10,0.0,"Primary Reference (A priori default weights: 0.40 sev, 0.35 threat, 0.25 asset)",Balances empirical threat capture (10/10 KEV) with environmental asset exposure.
+without_asset_context,2. Without Asset Context,0.7562,0.6,10,-0.1325,Ablation Component Removal,Observed NDCG drop of -0.1325 confirms model loses policy alignment when asset context is stripped.
+without_asset_exposure,3. Without Asset Exposure Features,0.8292,0.7,10,-0.0595,Ablation Component Removal,Observed NDCG drop of -0.0595 shows perimeter and sensitive data flags specifically drive ordering.
+without_kev,4. Without CISA KEV Intelligence,0.8837,0.8,0,-0.005,Ablation Component Removal,"Slight NDCG shift (-0.0050), but top-10 KEV capture drops from 10 to 0 when EPSS is lagging."
+without_epss,5. Without FIRST EPSS Likelihood,0.8887,0.8,10,0.0,Ablation Component Removal,Negligible top-10 shift on this cohort because seeded KEV items saturate top tier.
+asset_centric_exploratory,6a. Asset-Centric Weights (Exploratory),1.0,1.0,10,0.1113,"Exploratory Sensitivity (Cohort A: 0.8740, Holdout B: 0.9077)",Exploratory sensitivity analysis; generalizes on holdout (0.9077 NDCG) but must not be treated as tuned ground truth.
+threat_centric_exploratory,6b. Threat-Centric Weights (Exploratory),0.9455,0.9,10,0.0568,"Exploratory Sensitivity (Cohort A: 0.8683, Holdout B: 0.8867)","Exploratory sensitivity analysis (0.25 sev, 0.50 threat, 0.25 asset)."

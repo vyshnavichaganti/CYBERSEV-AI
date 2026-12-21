@@ -1,0 +1,25 @@
+{
+  "manifest_version": "2.0.0",
+  "model_version": "1.0.0-LR-Balanced",
+  "sklearn_version": "1.7.2",
+  "expected_feature_count": 10267,
+  "classes": [
+    "LOW",
+    "MEDIUM",
+    "HIGH",
+    "CRITICAL"
+  ],
+  "artifacts": {
+    "model": {
+      "filename": "exp3_lr_combined_balanced.joblib",
+      "sha256": "bc8a4fee3d20a53f85eab8c903d00e88187a218ad3dc8b4fee8f56b62be4df28",
+      "size_bytes": 329463
+    },
+    "preprocessing": {
+      "filename": "preprocessing_pipeline.joblib",
+      "sha256": "ac4975e9f9151a359d686c29248f4246d28089b353151ae1eab98c5152137d7c",
+      "size_bytes": 164968
+    }
+  },
+  "generated_at": 1796791974.7658112
+}

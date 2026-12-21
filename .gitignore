@@ -1,0 +1,60 @@
+# Git Ignore for CYBERSEV-AI
+
+# Runtime Databases, Backups & Uploaded Artifacts (NEVER COMMIT)
+data/*.db
+data/*.db.*
+data/*.db-*
+data/*.sqlite*
+*.db-shm
+*.db-wal
+data/uploads/*
+!data/uploads/.gitkeep
+
+# Raw and interim large datasets (preserve directory placeholders)
+data/raw/*
+data/interim/*
+data/processed/*
+!data/raw/.gitkeep
+!data/interim/.gitkeep
+!data/processed/.gitkeep
+!data/processed/manifest.json
+/CYBERSEV_AI_Final_Training_Dataset.xlsx
+
+# Generated export & runtime benchmark reports
+reports/*.pdf
+reports/*.csv
+reports/phase6_perf_benchmark.json
+
+# Python cache & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+env/
+venv/
+.pytest_cache/
+.coverage
+coverage.xml
+
+# OS / IDE / Agent files
+.DS_Store
+.vscode/
+.idea/
+.sf/
+*.log
+
+# Environment variables, certificates & secrets
+.env
+.env.local
+.env.*.local
+.env.production
+*.env
+deploy/certs/
+
+# Frontend build artifacts & dependencies
+frontend/.next/
+frontend/node_modules/
+frontend/out/
+frontend/.vercel
+*.tsbuildinfo
+node_modules/

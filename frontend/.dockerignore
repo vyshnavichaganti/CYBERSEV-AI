@@ -1,0 +1,18 @@
+# Docker build context exclusions for CYBERSEV-AI Next.js frontend context
+
+.git
+.gitignore
+node_modules
+.next
+out
+.vercel
+coverage
+*.tsbuildinfo
+*.log
+.vscode
+.idea
+
+# Secrets & environment files
+.env
+.env.*
+*.env

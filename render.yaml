@@ -1,0 +1,97 @@
+# CYBERSEV-AI Render Blueprint (Cloud Deployment Phase 1)
+# Ready for remote push & Render provisioning once git commits, remote push,
+# and Render Dashboard env vars (`CORS_ALLOWED_ORIGINS`, `ALLOWED_HOSTS`, `BACKEND_INTERNAL_URL`) are configured.
+
+databases:
+  - name: cybersev-postgres
+    plan: basic-256mb
+    databaseName: cybersev_prod
+    user: cybersev
+    postgresMajorVersion: "16"
+
+services:
+  - type: web
+    name: cybersev-backend
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/ready
+    disk:
+      name: cybersev-data
+      mountPath: /var/data/cybersev
+      sizeGB: 10
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: PORT
+        value: "8000"
+      - key: UVICORN_WORKERS
+        value: "1"
+      - key: LOG_LEVEL
+        value: INFO
+      - key: ENABLE_API_DOCS
+        value: "false"
+      - key: ENABLE_HSTS
+        value: "true"
+      - key: TRUST_PROXY_HEADERS
+        value: "false"
+      - key: TRUSTED_PROXY_CIDRS
+        value: "127.0.0.1/32,::1/128"
+      - key: UPLOAD_STORAGE_DIR
+        value: /var/data/cybersev/uploads
+      - key: RATE_LIMIT_BACKEND
+        value: memory
+      - key: RATE_LIMIT_REQUESTS
+        value: "60"
+      - key: AUTH_RATE_LIMIT_REQUESTS
+        value: "20"
+      - key: RATE_LIMIT_WINDOW_SECONDS
+        value: "60"
+      - key: MAX_UPLOAD_BYTES
+        value: "10485760"
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: JWT_EXPIRE_MINUTES
+        value: "60"
+      - key: AUDIT_HMAC_KEY_ID
+        value: k1
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: AUDIT_HMAC_KEY
+        generateValue: true
+      # Automatically injected from Managed PostgreSQL and normalized to postgresql+psycopg:// by session.py & alembic/env.py
+      - key: DATABASE_URL
+        fromDatabase:
+          name: cybersev-postgres
+          property: connectionString
+      # Set explicitly to https://<cybersev-frontend-hostname>.onrender.com (no wildcards)
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      # Set explicitly to <cybersev-backend-hostname>.onrender.com,localhost,127.0.0.1
+      - key: ALLOWED_HOSTS
+        sync: false
+      # Optional NVD API 2.0 key for higher rate limits
+      - key: NVD_API_KEY
+        sync: false
+
+  - type: web
+    name: cybersev-frontend
+    runtime: node
+    plan: starter
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NEXT_TELEMETRY_DISABLED
+        value: "1"
+      - key: NEXT_PUBLIC_API_URL
+        value: /api/v1
+      - key: NEXT_PUBLIC_API_BASE_URL
+        value: /api/v1
+      # Set explicitly to https://<cybersev-backend-hostname>.onrender.com
+      - key: BACKEND_INTERNAL_URL
+        sync: false

@@ -1,0 +1,123 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: cybersev_postgres
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB:-cybersev_prod}
+      - POSTGRES_USER=${POSTGRES_USER:-cybersev}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+    volumes:
+      - cybersev_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cybersev} -d ${POSTGRES_DB:-cybersev_prod}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    stop_grace_period: 30s
+    networks:
+      - cybersev_internal
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: cybersev_backend_prod
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - ENVIRONMENT=production
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - ENABLE_API_DOCS=${ENABLE_API_DOCS:-false}
+      - ENABLE_HSTS=${ENABLE_HSTS:-true}
+      - TRUST_PROXY_HEADERS=true
+      - TRUSTED_PROXY_CIDRS=${TRUSTED_PROXY_CIDRS:-172.16.0.0/12,10.0.0.0/8,127.0.0.1/32}
+      - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-cybersev}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-cybersev_prod}
+      - DB_POOL_SIZE=${DB_POOL_SIZE:-10}
+      - DB_MAX_OVERFLOW=${DB_MAX_OVERFLOW:-20}
+      # Process-local memory rate limiter requires 1 Uvicorn worker unless a shared backend (e.g. Redis) is configured
+      - UVICORN_WORKERS=${UVICORN_WORKERS:-1}
+      - RATE_LIMIT_BACKEND=${RATE_LIMIT_BACKEND:-memory}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:?JWT_SECRET_KEY must be at least 32 random chars}
+      - JWT_EXPIRE_MINUTES=${JWT_EXPIRE_MINUTES:-60}
+      - AUDIT_HMAC_KEY_ID=${AUDIT_HMAC_KEY_ID:-k1}
+      - AUDIT_HMAC_KEY=${AUDIT_HMAC_KEY:?AUDIT_HMAC_KEY must be at least 32 random chars}
+      - AUDIT_HMAC_PREVIOUS_KEYS=${AUDIT_HMAC_PREVIOUS_KEYS:-}
+      - RATE_LIMIT_REQUESTS=${RATE_LIMIT_REQUESTS:-60}
+      - AUTH_RATE_LIMIT_REQUESTS=${AUTH_RATE_LIMIT_REQUESTS:-20}
+      - RATE_LIMIT_WINDOW_SECONDS=${RATE_LIMIT_WINDOW_SECONDS:-60}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:?CORS_ALLOWED_ORIGINS must be explicitly set}
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
+      - UPLOAD_STORAGE_DIR=/app/data/uploads
+      - NVD_API_KEY=${NVD_API_KEY:-}
+    volumes:
+      - cybersev_uploads:/app/data/uploads
+      - cybersev_runtime_data:/app/data/interim
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/ready')"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+    stop_grace_period: 30s
+    networks:
+      - cybersev_internal
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        - NEXT_PUBLIC_API_URL=/api/v1
+        - NEXT_PUBLIC_API_BASE_URL=/api/v1
+    container_name: cybersev_frontend_prod
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      - NODE_ENV=production
+      - BACKEND_INTERNAL_URL=http://backend:8000
+    expose:
+      - "3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+    stop_grace_period: 20s
+    networks:
+      - cybersev_internal
+
+  reverse_proxy:
+    image: nginx:1.27-alpine
+    container_name: cybersev_proxy
+    depends_on:
+      frontend:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    ports:
+      - "80:80"
+    volumes:
+      # Render terminates TLS at its edge proxy; for self-hosted Nginx TLS, mount certs and enable 443 in deploy/nginx.conf
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    restart: unless-stopped
+    stop_grace_period: 15s
+    networks:
+      - cybersev_internal
+
+volumes:
+  cybersev_postgres_data:
+  cybersev_uploads:
+  cybersev_runtime_data:
+
+networks:
+  cybersev_internal:
+    driver: bridge

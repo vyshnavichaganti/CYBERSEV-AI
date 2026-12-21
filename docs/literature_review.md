@@ -1,0 +1,40 @@
+# Cyber Threat Severity Prediction Using Machine Learning — Verified Literature Review
+
+**Application:** CYBERSEV-AI<br>
+**Document Status:** Fact-Checked & Updated Against Verified Peer-Reviewed Literature<br>
+**Verification Constraint:** All references below correspond to verified peer-reviewed or archival publications matched during the [Final Report Fact-Check](FINAL_REPORT_FACT_CHECK.md). Legacy unverified/misattributed entries were removed.
+
+---
+
+## 1. Executive Summary of Literature Landscape
+
+Peer-reviewed vulnerability management and ML security research breaks cleanly into three foundational pillars that shape **CYBERSEV-AI**:
+
+1. **Exploitation Likelihood vs. Intrinsic Technical Severity:** CVSS measures intrinsic technical severity, whereas real-world exploitation probability depends on dynamic threat activity (EPSS) and active exploit catalogs (CISA KEV). Empirical studies confirm these signals diverge sharply across triage workflows.
+2. **Disclosure-Time ($t = 0$) Automated Severity Prediction:** Text-mining and neural NLP approaches predict CVSS Base Severity or CVSS metric vectors directly from CVE advisory descriptions to bridge early publication latency before formal analyst scoring.
+3. **Decision-Tree Triage (SSVC) & Explainable AI (XAI):** Security analysts require actionable operational tiers (`Act`, `Attend`, `Track*`, `Track`) backed by transparent additive feature attributions rather than uncalibrated black-box scores.
+
+---
+
+## 2. Verified Literature Review Summary
+
+| # | Reference (Verified Authors, Venue & Year) | Problem Addressed | Data / Method | Key Verified Contribution | Relevance & Gap Addressed by CYBERSEV-AI |
+|---|---|---|---|---|---|
+| 1 | **Jacobs et al. (ACM DTRAP, 2021)** — *Exploit Prediction Scoring System (EPSS)* (`10.1145/3436242`) | Estimating probability that a CVE is exploited in the wild (modeled over a 12-month window in EPSS v1). | NVD CVEs + threat telemetry; open data-driven ML modeling yielding $P \in [0, 1]$. | Established that intrinsic severity alone is a weak proxy for exploitation likelihood in the wild. | Validates using EPSS strictly as the **likelihood input** inside CYBERSEV-AI's downstream Risk Engine rather than ML severity features. |
+| 2 | **Jacobs et al. (WEIS / IEEE EuroS&PW, 2023)** — *Enhancing Vulnerability Prioritization: Data-Driven Exploit Predictions with Community-Driven Insights* | Improving exploit prediction calibration using OSINT, CISA KEV, and ~1,500 features (EPSS v3). | Gradient-boosted ML + FIRST EPSS Special Interest Group community feedback. | Reported an **82% improvement** over prior EPSS iteration for isolating exploited CVEs. | Demonstrates live threat intelligence value, while remaining blind to internal organizational asset criticality and exposure. |
+| 3 | **Spring et al. (CMU SEI / CERT-CC, WEIS, 2021)** — *Prioritizing Vulnerability Response: A Stakeholder-Specific Vulnerability Categorization* | Shifting vulnerability triage from static numeric scores to stakeholder-specific decision trees. | Structured decision trees outputting **`Act`**, **`Attend`**, **`Track*`**, **`Track`**. | Adopted by CISA for federal vulnerability prioritization advisories. | Forms the direct operational foundation for CYBERSEV-AI's SSVC priority layer (`src/risk_engine/ssvc.py`). |
+| 4 | **Koscinski et al. (ACM CCS / arXiv:2508.13644, 2025)** — *Conflicting Scores, Confusing Signals: An Empirical Study of Vulnerability Scoring Systems* | Evaluating divergence across CVSS, SSVC, EPSS, and vendor Exploitability Index. | Outcome-linked study across `600` Microsoft Patch Tuesday CVEs. | Documented significant triage disparities when severity, likelihood, and decision systems disagree. | Empirically justifies CYBERSEV-AI's decoupled architecture keeping ML severity, CVSS, EPSS, KEV, Contextual Risk, and SSVC distinct. |
+| 5 | **Han et al. (IEEE ICSME, 2017)** — *Learning to Predict Severity of Software Vulnerability Using Only Vulnerability Description* | Predicting multi-class vulnerability severity directly from CVE natural-language descriptions. | Word embeddings + shallow Convolutional Neural Network (CNN) over CVE text. | Pioneered description-only automated severity prediction without source code. | Establishes text-only disclosure baseline; CYBERSEV-AI adds CPE context, strict temporal deduplication, and linear token attribution. |
+| 6 | **Spanos & Angelis (J. Systems & Software, 2018)** — *A multi-target approach to estimate software vulnerability characteristics and severity scores* (`10.1016/j.jss.2018.09.039`) | Automating CVSS characteristics and derived severity prediction from NVD prose. | Text mining + multi-target classification on `99,091` NVD records. | Showed text descriptions carry measurable predictive signal for CVSS characteristics and severity. | Stops at offline NVD classification; CYBERSEV-AI embeds $t = 0$ prediction inside a live risk, ingestion, and remediation workflow. |
+| 7 | **Elbaz, Rilling, & Morin (ARES, 2020)** — *Fighting N-Day Vulnerabilities with Automated CVSS Vector Prediction at Disclosure* | Addressing missing CVSS vectors immediately upon n-day disclosure. | Text interpretation predicting CVSS metrics directly from disclosure advisories. | Demonstrated rapid automated disclosure-time scoring before official NVD vectors publish. | Reinforces strict $t = 0$ disclosure-time isolation (`assert_zero_leakage` in CYBERSEV-AI). |
+| 8 | **Vasireddy, Dale, & Li (IEEE Resilience Week, 2023)** — *CVSS Base Score Prediction Using an Optimized Machine Learning Scheme* | Automating continuous CVSS Base Score prediction from NVD descriptions. | Doc2Vec embeddings + Bayesian-optimized regression neural networks. | Reduced scoring bottleneck latency via optimized text embeddings. | Focuses purely on base score prediction without threat intelligence or asset exposure weighting. |
+| 9 | **Lim & Kim (IEEE Access Vol. 13, 2025)** — *Multi-Modal Machine Learning for Automated CVSS Severity Prediction for Conservative Vulnerability Assessment* | Conservative 4-class CVSS severity prediction using vulnerability text + code semantics. | GraphCodeBERT + TF-IDF fusion + LightGBM / ordinal CORAL (`66.6%` acc, `78.0%` CRITICAL F1). | Highlighted severe class imbalance and the value of class-weighted conservative triage. | Validates handling ordinal imbalance cleanly; requires code modality unavailable for many CVE disclosures, whereas CYBERSEV-AI uses CPU-fast text + CPE. |
+| 10 | **Lundberg & Lee (NeurIPS, 2017)** — *A Unified Approach to Interpreting Model Predictions* | Explaining black-box ML predictions consistently. | Additive feature attribution framework unifying Shapley values, LIME, DeepLIFT, and TreeSHAP. | Formalized local accuracy, missingness, and consistency axioms for XAI. | Guides CYBERSEV-AI's Layer-1 explainer, where linear Logistic Regression enables exact analytical attribution $\beta_{j,c} \cdot x_j$ without sampling noise. |
+
+---
+
+## 3. Verified Literature Gaps Addressed by CYBERSEV-AI
+
+1. **Conflation of Severity, Likelihood, and Asset Context:** Addressing Koscinski et al. (2025) and Jacobs et al. (2021), CYBERSEV-AI keeps $t = 0$ semantic severity, EPSS probability, CISA KEV status, and environmental asset impact distinct until explicit policy-weighted aggregation.
+2. **Target & Temporal Leakage in Academic Baselines:** Unlike random K-fold splits or post-triage feature inclusion, CYBERSEV-AI strictly partitions historical NVD disclosures temporally (`TRAIN` 2016–2021 $\rightarrow$ `VAL` 2022 $\rightarrow$ `TEST` 2023–2025), purges cross-split identical descriptions, fits TF-IDF/OHE solely on `TRAIN`, and blocks leaked CVSS/EPSS/KEV fields at the API boundary (`HTTP 400`).
+3. **Lack of End-to-End Remediation Governance in Academic Prototypes:** Rather than stopping at offline notebooks, CYBERSEV-AI connects prediction directly to multi-tenant asset management, Trivy/Grype and CycloneDX/SPDX ingestion, deterministic finding correlation, a 13-state remediation lifecycle with SLA tracking and verification gates, real-data analytics, and PDF/CSV/JSON reporting.

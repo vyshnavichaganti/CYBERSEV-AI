@@ -1,0 +1,5 @@
+ranking_strategy,kev_captured_at_10,kev_recall_at_10,policy_ndcg_at_10,policy_precision_at_10,policy_recall_at_10,cohort_size,total_exploited_kev,total_policy_urgent_target,methodology_disclosures
+A. CVSS-Only Baseline,5,0.25,0.468,0.5,0.2381,150,20,21,"Baseline ignores EPSS, KEV, and Asset Context."
+B. EPSS-Only Baseline,10,0.5,0.8516,0.8,0.381,150,20,21,Baseline uses EPSS probability; blind to internal asset environment.
+C. CVSS + EPSS + KEV (Rule-Based),10,0.5,0.6807,0.5,0.2381,150,20,21,CISA BOD 22-01 style; blindly promotes all KEV regardless of asset isolation.
+D. Proposed Contextual Prioritization,10,0.5,0.8887,0.8,0.381,150,20,21,"Contextual engine combining ML severity, EPSS, KEV, and Asset Context."

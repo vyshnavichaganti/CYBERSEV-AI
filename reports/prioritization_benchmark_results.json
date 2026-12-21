@@ -1,0 +1,119 @@
+{
+  "summary": {
+    "cohort_size": 120,
+    "total_exploited_ground_truth": 15,
+    "evaluation_timestamp": 1791707638.2116785
+  },
+  "strategies": {
+    "Baseline 1: CVSS-Only": {
+      "K_10": {
+        "captured_exploited": 4,
+        "precision_at_k": 0.4,
+        "recall_at_k": 0.2667
+      },
+      "K_20": {
+        "captured_exploited": 9,
+        "precision_at_k": 0.45,
+        "recall_at_k": 0.6
+      },
+      "K_30": {
+        "captured_exploited": 10,
+        "precision_at_k": 0.3333,
+        "recall_at_k": 0.6667
+      },
+      "K_50": {
+        "captured_exploited": 15,
+        "precision_at_k": 0.3,
+        "recall_at_k": 1.0
+      }
+    },
+    "Baseline 2: EPSS-Only": {
+      "K_10": {
+        "captured_exploited": 10,
+        "precision_at_k": 1.0,
+        "recall_at_k": 0.6667
+      },
+      "K_20": {
+        "captured_exploited": 14,
+        "precision_at_k": 0.7,
+        "recall_at_k": 0.9333
+      },
+      "K_30": {
+        "captured_exploited": 15,
+        "precision_at_k": 0.5,
+        "recall_at_k": 1.0
+      },
+      "K_50": {
+        "captured_exploited": 15,
+        "precision_at_k": 0.3,
+        "recall_at_k": 1.0
+      }
+    },
+    "Baseline 3: CVSS + EPSS": {
+      "K_10": {
+        "captured_exploited": 10,
+        "precision_at_k": 1.0,
+        "recall_at_k": 0.6667
+      },
+      "K_20": {
+        "captured_exploited": 14,
+        "precision_at_k": 0.7,
+        "recall_at_k": 0.9333
+      },
+      "K_30": {
+        "captured_exploited": 14,
+        "precision_at_k": 0.4667,
+        "recall_at_k": 0.9333
+      },
+      "K_50": {
+        "captured_exploited": 15,
+        "precision_at_k": 0.3,
+        "recall_at_k": 1.0
+      }
+    },
+    "Baseline 4: Rule-Based (CISA Style)": {
+      "K_10": {
+        "captured_exploited": 10,
+        "precision_at_k": 1.0,
+        "recall_at_k": 0.6667
+      },
+      "K_20": {
+        "captured_exploited": 15,
+        "precision_at_k": 0.75,
+        "recall_at_k": 1.0
+      },
+      "K_30": {
+        "captured_exploited": 15,
+        "precision_at_k": 0.5,
+        "recall_at_k": 1.0
+      },
+      "K_50": {
+        "captured_exploited": 15,
+        "precision_at_k": 0.3,
+        "recall_at_k": 1.0
+      }
+    },
+    "Proposed Contextual System": {
+      "K_10": {
+        "captured_exploited": 10,
+        "precision_at_k": 1.0,
+        "recall_at_k": 0.6667
+      },
+      "K_20": {
+        "captured_exploited": 15,
+        "precision_at_k": 0.75,
+        "recall_at_k": 1.0
+      },
+      "K_30": {
+        "captured_exploited": 15,
+        "precision_at_k": 0.5,
+        "recall_at_k": 1.0
+      },
+      "K_50": {
+        "captured_exploited": 15,
+        "precision_at_k": 0.3,
+        "recall_at_k": 1.0
+      }
+    }
+  }
+}

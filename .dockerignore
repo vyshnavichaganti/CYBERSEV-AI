@@ -1,0 +1,68 @@
+# Docker build context exclusions for CYBERSEV-AI root context (backend image)
+
+# Version control & workspace metadata
+.git
+.gitignore
+.github
+.vscode
+.idea
+.sf
+*.log
+
+# Python virtual environments & caches
+.venv
+.venv-*
+venv
+env
+**/__pycache__
+**/*.py[cod]
+**/*$py.class
+.pytest_cache
+.coverage
+coverage.xml
+
+# Secrets & certificates
+.env
+.env.*
+*.env
+!.env.example
+deploy/certs
+
+# Local SQLite databases, uploads, interim caches & reports
+data/*.db
+data/*.db.*
+data/*.db-*
+data/*.sqlite*
+*.db-shm
+*.db-wal
+data/uploads/*
+!data/uploads/.gitkeep
+data/interim/*
+!data/interim/.gitkeep
+reports
+docs
+tests
+notebooks
+*.xlsx
+
+# Large raw and processed research datasets (preserve placeholder & metadata)
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+!data/processed/manifest.json
+
+# Non-production experimental ML binaries (keep frozen model, preprocessor, manifest & metric registries)
+models/candidate_model.joblib
+models/exp0_*.joblib
+models/exp1*.joblib
+models/exp2_*.joblib
+models/exp4_*.joblib
+models/exp5*.joblib
+models/exp6_*.joblib
+models/exp7_*.joblib
+
+# Frontend directory & build caches (built separately from ./frontend context)
+frontend
+node_modules
+*.tsbuildinfo
