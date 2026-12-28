@@ -35,8 +35,10 @@ import {
   UserProfile,
 } from '@/types/api';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 export default function ReportSchedulesPage() {
+  const { authStatus } = useAuth();
   const [user, setUser] = useState<UserProfile | null>(null);
   const [catalogue, setCatalogue] = useState<ReportCatalogueItem[]>([]);
   const [schedules, setSchedules] = useState<ReportScheduleItem[]>([]);
@@ -77,6 +79,7 @@ export default function ReportSchedulesPage() {
   }, [user]);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     let active = true;
     Promise.resolve().then(() => {
       if (active) void loadData();
@@ -84,7 +87,7 @@ export default function ReportSchedulesPage() {
     return () => {
       active = false;
     };
-  }, [loadData]);
+  }, [authStatus, loadData]);
 
   const canManage = user?.role === 'ADMIN' || user?.role === 'SECURITY_ANALYST';
 

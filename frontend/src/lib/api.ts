@@ -59,17 +59,21 @@ import {
 export class ApiError extends Error {
   status: number;
   code?: string;
-  constructor(message: string, status: number, code?: string) {
+  retryAfterSeconds?: number;
+  constructor(message: string, status: number, code?: string, retryAfterSeconds?: number) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
 const DEFAULT_TIMEOUT_MS = 15000;
 const UPLOAD_TIMEOUT_MS = 60000;
 const TOKEN_STORAGE_KEY = 'cybersev_access_token';
+let currentUserRequest: { token: string | null; promise: Promise<UserProfile> } | null = null;
+const inFlightGetRequests = new Map<string, Promise<unknown>>();
 
 export function getApiBaseUrl(): string {
   const configured =
@@ -129,10 +133,21 @@ function buildHeaders(includeJson = false): Record<string, string> {
 async function parseErrorPayload(
   res: Response,
   fallback: string
-): Promise<{ message: string; code?: string }> {
+): Promise<{ message: string; code?: string; retryAfterSeconds?: number }> {
+  const retryHeader = res.headers.get('Retry-After');
+  const retryAfterSeconds =
+    retryHeader && /^\d+$/.test(retryHeader) ? Number.parseInt(retryHeader, 10) : undefined;
+  const withRetryNotice = (message: string, code?: string) => ({
+    message:
+      res.status === 429 && !/retry after/i.test(message)
+        ? `${message} ${retryAfterSeconds ? `Retry after ${retryAfterSeconds} seconds.` : 'Retry shortly.'}`
+        : message,
+    code,
+    retryAfterSeconds,
+  });
   const rawText = await res.text().catch(() => '');
   if (!rawText) {
-    return { message: fallback };
+    return withRetryNotice(fallback);
   }
   try {
     const parsed = JSON.parse(rawText) as {
@@ -141,10 +156,10 @@ async function parseErrorPayload(
       message?: string;
     };
     if (parsed?.error?.message) {
-      return { message: parsed.error.message, code: parsed.error.code };
+      return withRetryNotice(parsed.error.message, parsed.error.code);
     }
     if (typeof parsed?.detail === 'string' && parsed.detail.trim()) {
-      return { message: parsed.detail };
+      return withRetryNotice(parsed.detail);
     }
     if (Array.isArray(parsed?.detail) && parsed.detail.length > 0) {
       const joined = parsed.detail
@@ -153,17 +168,17 @@ async function parseErrorPayload(
           return loc ? `${loc}: ${item.msg || 'invalid value'}` : item.msg || 'Validation error';
         })
         .join('; ');
-      return { message: joined, code: 'VALIDATION_ERROR' };
+      return withRetryNotice(joined, 'VALIDATION_ERROR');
     }
     if (typeof parsed?.message === 'string' && parsed.message.trim()) {
-      return { message: parsed.message };
+      return withRetryNotice(parsed.message);
     }
   } catch {
     if (rawText.trim() && !rawText.trim().startsWith('<')) {
-      return { message: rawText.trim().slice(0, 300) };
+      return withRetryNotice(rawText.trim().slice(0, 300));
     }
   }
-  return { message: fallback };
+  return withRetryNotice(fallback);
 }
 
 async function executeFetch(
@@ -177,10 +192,22 @@ async function executeFetch(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    return await fetch(`${baseUrl}${normalizedPath}`, {
+    const response = await fetch(`${baseUrl}${normalizedPath}`, {
       ...init,
       signal: controller.signal,
     });
+    const requestHeaders = new Headers(init.headers);
+    if (
+      response.status === 401 &&
+      requestHeaders.has('Authorization') &&
+      typeof window !== 'undefined'
+    ) {
+      const token = requestHeaders.get('Authorization')?.replace(/^Bearer\s+/i, '');
+      window.dispatchEvent(
+        new CustomEvent('cybersev:session-expired', { detail: { token } })
+      );
+    }
+    return response;
   } catch (err: unknown) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw new ApiError(
@@ -208,10 +235,37 @@ async function requestJson<T>(
   fallback = 'Backend API error',
   timeoutMs = DEFAULT_TIMEOUT_MS
 ): Promise<T> {
+  const method = (init.method || 'GET').toUpperCase();
+  if (method === 'GET') {
+    const requestKey = `${path}\n${getAuthToken() || 'anonymous'}`;
+    const existingRequest = inFlightGetRequests.get(requestKey);
+    if (existingRequest) {
+      return existingRequest as Promise<T>;
+    }
+
+    const request = requestJsonUncached<T>(path, init, fallback, timeoutMs);
+    inFlightGetRequests.set(requestKey, request);
+    try {
+      return await request;
+    } finally {
+      if (inFlightGetRequests.get(requestKey) === request) {
+        inFlightGetRequests.delete(requestKey);
+      }
+    }
+  }
+  return requestJsonUncached<T>(path, init, fallback, timeoutMs);
+}
+
+async function requestJsonUncached<T>(
+  path: string,
+  init: RequestInit = {},
+  fallback = 'Backend API error',
+  timeoutMs = DEFAULT_TIMEOUT_MS
+): Promise<T> {
   const res = await executeFetch(path, init, timeoutMs);
   if (!res.ok) {
     const parsed = await parseErrorPayload(res, `${fallback}: HTTP ${res.status}`);
-    throw new ApiError(parsed.message, res.status, parsed.code);
+    throw new ApiError(parsed.message, res.status, parsed.code, parsed.retryAfterSeconds);
   }
   const raw = await res.text();
   if (!raw) {
@@ -233,7 +287,7 @@ async function requestVoid(
   const res = await executeFetch(path, init, timeoutMs);
   if (!res.ok) {
     const parsed = await parseErrorPayload(res, `${fallback}: HTTP ${res.status}`);
-    throw new ApiError(parsed.message, res.status, parsed.code);
+    throw new ApiError(parsed.message, res.status, parsed.code, parsed.retryAfterSeconds);
   }
 }
 
@@ -246,7 +300,7 @@ async function requestBlob(
   const res = await executeFetch(path, init, timeoutMs);
   if (!res.ok) {
     const parsed = await parseErrorPayload(res, `${fallback}: HTTP ${res.status}`);
-    throw new ApiError(parsed.message, res.status, parsed.code);
+    throw new ApiError(parsed.message, res.status, parsed.code, parsed.retryAfterSeconds);
   }
   const disp = res.headers.get('Content-Disposition') || '';
   const match = disp.match(/filename="([^"]+)"/);
@@ -291,11 +345,26 @@ export async function registerOrganization(payload: {
 }
 
 export async function fetchCurrentUser(): Promise<UserProfile> {
-  return requestJson<UserProfile>(
+  const token = getAuthToken();
+  if (currentUserRequest?.token === token) {
+    return currentUserRequest.promise;
+  }
+
+  const request = requestJson<UserProfile>(
     '/auth/me',
     { cache: 'no-store', headers: buildHeaders(false) },
     'Auth check failed'
   );
+  currentUserRequest = { token, promise: request };
+  request.then(
+    () => {
+      if (currentUserRequest?.promise === request) currentUserRequest = null;
+    },
+    () => {
+      if (currentUserRequest?.promise === request) currentUserRequest = null;
+    }
+  );
+  return request;
 }
 
 // ---------- Health & Telemetry ----------

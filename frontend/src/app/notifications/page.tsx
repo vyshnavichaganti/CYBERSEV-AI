@@ -8,8 +8,10 @@ import { Bell, Check, RefreshCw, ExternalLink } from 'lucide-react';
 import { ApiError, fetchNotifications, markNotificationRead } from '@/lib/api';
 import { AppNotification } from '@/types/api';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 export default function NotificationsPage() {
+  const { authStatus } = useAuth();
   const [items, setItems] = useState<AppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -32,6 +34,7 @@ export default function NotificationsPage() {
   }, [unreadOnly]);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     let active = true;
     Promise.resolve().then(() => {
       if (active) void loadData();
@@ -39,7 +42,7 @@ export default function NotificationsPage() {
     return () => {
       active = false;
     };
-  }, [loadData]);
+  }, [authStatus, loadData]);
 
   async function handleMarkRead(id: string) {
     try {

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import Shell from '@/components/layout/Shell';
@@ -9,6 +9,7 @@ import { AlertTriangle, Search, RefreshCw, ExternalLink, Flame } from 'lucide-re
 import { ApiError, fetchAssetsPaged, fetchFindings } from '@/lib/api';
 import { AssetRecord, FindingRecord } from '@/types/api';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
+import { useAuth } from '@/components/auth/AuthProvider';
 import {
   getRiskBandColor,
   getSeverityBadgeBg,
@@ -16,6 +17,7 @@ import {
 } from '@/lib/utils';
 
 function FindingsContent() {
+  const { authStatus } = useAuth();
   const searchParams = useSearchParams();
   const initialAsset = searchParams.get('asset_id') || '';
 
@@ -26,6 +28,7 @@ function FindingsContent() {
   const pageSize = 25;
 
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [severity, setSeverity] = useState('');
   const [assetId, setAssetId] = useState(initialAsset);
   const [scannerSource, setScannerSource] = useState('');
@@ -35,14 +38,21 @@ function FindingsContent() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ msg: string; status?: number } | null>(null);
+  const loadRequestId = useRef(0);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   const loadData = useCallback(async () => {
+    const requestId = ++loadRequestId.current;
     setLoading(true);
     setError(null);
     try {
       const [findingsRes, assetsRes] = await Promise.all([
         fetchFindings({
-          search: search.trim() || undefined,
+          search: debouncedSearch.trim() || undefined,
           severity: severity || undefined,
           asset_id: assetId || undefined,
           scanner_source: scannerSource || undefined,
@@ -54,18 +64,21 @@ function FindingsContent() {
         }),
         fetchAssetsPaged({ page: 1, page_size: 100 }),
       ]);
+      if (requestId !== loadRequestId.current) return;
       setItems(findingsRes.items);
       setTotal(findingsRes.total);
       setAssets(assetsRes.items);
     } catch (err: unknown) {
+      if (requestId !== loadRequestId.current) return;
       const status = err instanceof ApiError ? err.status : undefined;
       setError({ msg: err instanceof Error ? err.message : 'Failed to load findings.', status });
     } finally {
-      setLoading(false);
+      if (requestId === loadRequestId.current) setLoading(false);
     }
-  }, [search, severity, assetId, scannerSource, priority, kevOnly, sortBy, page]);
+  }, [debouncedSearch, severity, assetId, scannerSource, priority, kevOnly, sortBy, page]);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     let active = true;
     Promise.resolve().then(() => {
       if (active) void loadData();
@@ -73,7 +86,7 @@ function FindingsContent() {
     return () => {
       active = false;
     };
-  }, [loadData]);
+  }, [authStatus, loadData]);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
@@ -213,8 +226,67 @@ function FindingsContent() {
         {loading ? (
           <div className="p-8 text-center text-xs text-[#6B6558]">Loading normalized findings...</div>
         ) : items.length === 0 ? (
-          <div className="p-10 text-center text-xs text-[#6B6558]">
-            No findings found. Upload a Trivy/Grype report or SBOM to populate findings.
+          <div className="p-8 sm:p-10 text-center text-xs text-[#6B6558] space-y-3">
+            <div className="text-sm font-semibold text-[#141414]">
+              {total === 0 &&
+              !debouncedSearch.trim() &&
+              !severity &&
+              !assetId &&
+              !scannerSource &&
+              !priority &&
+              !kevOnly
+                ? 'No findings have been ingested yet.'
+                : 'No findings match the current search and filters.'}
+            </div>
+            <p>
+              {total === 0 &&
+              !debouncedSearch.trim() &&
+              !severity &&
+              !assetId &&
+              !scannerSource &&
+              !priority &&
+              !kevOnly
+                ? 'Register an asset, then upload a scanner report or SBOM to populate normalized findings.'
+                : 'Adjust or clear the active filters to broaden this findings view.'}
+            </p>
+            {total === 0 &&
+            !debouncedSearch.trim() &&
+            !severity &&
+            !assetId &&
+            !scannerSource &&
+            !priority &&
+            !kevOnly ? (
+              <div className="flex flex-wrap justify-center gap-2">
+                <Link
+                  href="/assets"
+                  className="px-3 py-2 rounded-lg border border-[#D4CBB8] bg-white font-semibold text-[#141414]"
+                >
+                  Register an Asset
+                </Link>
+                <Link
+                  href="/scans"
+                  className="px-3 py-2 rounded-lg bg-[#111111] text-[#F7F4EC] font-semibold"
+                >
+                  Upload Scanner Report or SBOM
+                </Link>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setSeverity('');
+                  setAssetId('');
+                  setScannerSource('');
+                  setPriority('');
+                  setKevOnly(false);
+                  setPage(1);
+                }}
+                className="px-3 py-2 rounded-lg border border-[#D4CBB8] bg-white font-semibold text-[#141414]"
+              >
+                Clear filters
+              </button>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">

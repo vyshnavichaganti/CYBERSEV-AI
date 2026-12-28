@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Lock, AlertCircle, ShieldOff, WifiOff } from 'lucide-react';
 
@@ -13,6 +13,10 @@ export function AuthOrErrorBanner({
   status?: number;
   onRetry?: () => void;
 }) {
+  const retrySeconds = status === 429
+    ? Number(error.match(/retry after (\d+) seconds?/i)?.[1] || 0)
+    : 0;
+
   if (status === 401 || error.toLowerCase().includes('authentication required')) {
     return (
       <div className="card-cream p-6 border-[#D4B56A] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -32,6 +36,57 @@ export function AuthOrErrorBanner({
           Sign In / Register Org
         </Link>
       </div>
+    );
+  }
+
+  if (status === 429) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="p-4 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-xs text-[#92400E] flex items-center justify-between gap-3"
+      >
+        <div className="flex items-start gap-2.5">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#B7791F]" />
+          <div>
+            <div className="font-bold">This data request is temporarily throttled</div>
+            <div className="mt-0.5">{error}</div>
+          </div>
+        </div>
+        {onRetry && (
+          <RetryButton key={error} retrySeconds={retrySeconds} onRetry={onRetry} />
+        )}
+      </div>
+    );
+  }
+
+  function RetryButton({
+    retrySeconds,
+    onRetry,
+  }: {
+    retrySeconds: number;
+    onRetry: () => void;
+  }) {
+    const [elapsedSeconds, setElapsedSeconds] = useState(0);
+    const retryRemaining = Math.max(0, retrySeconds - elapsedSeconds);
+
+    useEffect(() => {
+      if (retryRemaining <= 0) return;
+      const timer = setInterval(() => {
+        setElapsedSeconds((elapsed) => elapsed + 1);
+      }, 1000);
+      return () => clearInterval(timer);
+    }, [retryRemaining]);
+
+    return (
+      <button
+        type="button"
+        disabled={retryRemaining > 0}
+        onClick={onRetry}
+        className="px-3 py-1 rounded bg-white border border-[#FDE68A] font-semibold hover:bg-[#FEF3C7] disabled:opacity-50 shrink-0"
+      >
+        {retryRemaining > 0 ? `Retry in ${retryRemaining}s` : 'Retry'}
+      </button>
     );
   }
 

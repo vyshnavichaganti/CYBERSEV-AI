@@ -1,15 +1,17 @@
 import ipaddress
 import logging
+import math
 import threading
 import time
 from collections import defaultdict
 from typing import Optional
 
-from fastapi import status
+from fastapi import HTTPException, status
 from fastapi.requests import HTTPConnection
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from backend.app.core.auth import decode_access_token
 from backend.app.core.config import is_trusted_proxy_ip, parse_trusted_proxy_networks, settings
 
 logger = logging.getLogger("cybersev_rate_limit")
@@ -47,10 +49,25 @@ def _extract_host_without_port(raw_host: str) -> str:
     return host
 
 
+_HEALTH_PROBE_PATHS = {"/health", "/ready", "/api/v1/health", "/api/v1/ready"}
+
+
+def _is_private_or_loopback_probe_host(host_only: str) -> bool:
+    """Allow internal loopback/RFC1918 health probes without loosening domain Host validation."""
+    if not host_only:
+        return False
+    try:
+        ip_obj = ipaddress.ip_address(host_only)
+    except ValueError:
+        return False
+    return bool(ip_obj.is_loopback or ip_obj.is_private)
+
+
 class TrustedHostValidationMiddleware:
     """
     ASGI Host header guard validating incoming `Host` against `settings.ALLOWED_HOSTS`.
-    Prevents HTTP Host header injection / cache-poisoning attacks without breaking local tests.
+    Prevents HTTP Host header injection / cache-poisoning attacks while permitting
+    internal container/cloud loopback or RFC1918 IP probes on read-only health/ready paths.
     """
 
     def __init__(self, app: ASGIApp):
@@ -66,7 +83,15 @@ class TrustedHostValidationMiddleware:
             conn = HTTPConnection(scope)
             raw_host = conn.headers.get("host", "")
             host_only = _extract_host_without_port(raw_host)
-            if not host_only or host_only not in allowed:
+            is_health_probe = (
+                scope.get("type") == "http"
+                and scope.get("method", "GET").upper() in ("GET", "HEAD")
+                and scope.get("path", "") in _HEALTH_PROBE_PATHS
+            )
+            host_valid = bool(host_only and host_only in allowed) or (
+                is_health_probe and _is_private_or_loopback_probe_host(host_only)
+            )
+            if not host_valid:
                 resp = JSONResponse(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     content={
@@ -95,6 +120,26 @@ class RateLimitMiddleware:
     """
 
     MAX_TRACKED_IPS = 10000
+    READ_CATEGORIES = {
+        "assets",
+        "audit",
+        "audit-logs",
+        "auth",
+        "analytics",
+        "cve",
+        "decisions",
+        "findings",
+        "intelligence",
+        "models",
+        "notifications",
+        "queue",
+        "remediation",
+        "reports",
+        "risk",
+        "scans",
+        "sbom",
+        "threat-intelligence",
+    }
 
     def __init__(self, app: ASGIApp):
         self.app = app
@@ -144,6 +189,31 @@ class RateLimitMiddleware:
 
         return peer_ip
 
+    def _resolve_rate_limit_principal(self, conn: HTTPConnection, peer_key: str) -> str:
+        authorization = conn.headers.get("authorization", "")
+        scheme, separator, token = authorization.partition(" ")
+        if not separator or scheme.lower() != "bearer" or not token.strip():
+            return peer_key
+
+        try:
+            payload = decode_access_token(token.strip())
+        except HTTPException:
+            return peer_key
+
+        user_id = payload.get("sub")
+        org_id = payload.get("org_id")
+        if not isinstance(user_id, str) or not user_id or not isinstance(org_id, str) or not org_id:
+            return peer_key
+        return f"user:{org_id}:{user_id}"
+
+    def _read_category(self, path: str) -> str:
+        segments = path.strip("/").split("/")
+        if len(segments) >= 3 and segments[:2] == ["api", "v1"]:
+            category = segments[2]
+            if category in self.READ_CATEGORIES:
+                return category
+        return "other"
+
     def _check_bucket(
         self,
         bucket: defaultdict,
@@ -151,7 +221,7 @@ class RateLimitMiddleware:
         max_requests: int,
         now: float,
         window_start: float,
-    ) -> bool:
+    ) -> tuple[bool, int]:
         recent = [t for t in bucket[key] if t > window_start]
         if not recent and key in bucket:
             del bucket[key]
@@ -165,11 +235,12 @@ class RateLimitMiddleware:
 
         if len(recent) >= max_requests:
             bucket[key] = recent
-            return False
+            retry_after = max(1, math.ceil(recent[0] + (now - window_start) - now))
+            return False, retry_after
 
         recent.append(now)
         bucket[key] = recent
-        return True
+        return True, 0
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -233,13 +304,15 @@ class RateLimitMiddleware:
 
         # 2. Sliding-window rate limiting
         client_key = self._resolve_client_key(conn)
+        principal_key = self._resolve_rate_limit_principal(conn, client_key)
         now = time.time()
         window_start = now - settings.RATE_LIMIT_WINDOW_SECONDS
         is_auth_route = path.endswith("/auth/login") or path.endswith("/auth/register")
+        is_read_request = scope.get("method", "GET").upper() in ("GET", "HEAD", "OPTIONS")
 
         with self._lock:
             if is_auth_route:
-                allowed_auth = self._check_bucket(
+                allowed_auth, retry_after = self._check_bucket(
                     self.auth_requests,
                     client_key,
                     settings.AUTH_RATE_LIMIT_REQUESTS,
@@ -249,6 +322,7 @@ class RateLimitMiddleware:
                 if not allowed_auth:
                     resp = JSONResponse(
                         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                        headers={"Retry-After": str(retry_after)},
                         content={
                             "error": {
                                 "code": "AUTH_RATE_LIMIT_EXCEEDED",
@@ -262,28 +336,70 @@ class RateLimitMiddleware:
                     await resp(scope, receive, send)
                     return
 
-            allowed_general = self._check_bucket(
-                self.requests,
-                client_key,
-                settings.RATE_LIMIT_REQUESTS,
-                now,
-                window_start,
-            )
-            if not allowed_general:
-                resp = JSONResponse(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    content={
-                        "error": {
-                            "code": "RATE_LIMIT_EXCEEDED",
-                            "message": (
-                                f"Rate limit exceeded. Maximum {settings.RATE_LIMIT_REQUESTS} "
-                                f"requests per {settings.RATE_LIMIT_WINDOW_SECONDS} seconds."
-                            ),
-                        }
-                    },
+            if is_read_request:
+                read_category = self._read_category(path)
+                read_buckets = (
+                    (
+                        f"{principal_key}|read:all",
+                        settings.READ_RATE_LIMIT_REQUESTS,
+                        "Read request rate limit exceeded",
+                    ),
+                    (
+                        f"{principal_key}|read:{read_category}",
+                        settings.READ_CATEGORY_RATE_LIMIT_REQUESTS,
+                        f"Read request rate limit exceeded for the {read_category} API category",
+                    ),
                 )
-                await resp(scope, receive, send)
-                return
+                for key, limit_count, message in read_buckets:
+                    allowed, retry_after = self._check_bucket(
+                        self.requests,
+                        key,
+                        limit_count,
+                        now,
+                        window_start,
+                    )
+                    if not allowed:
+                        resp = JSONResponse(
+                            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                            headers={"Retry-After": str(retry_after)},
+                            content={
+                                "error": {
+                                    "code": "RATE_LIMIT_EXCEEDED",
+                                    "message": (
+                                        f"{message}. Maximum {limit_count} requests per "
+                                        f"{settings.RATE_LIMIT_WINDOW_SECONDS} seconds. "
+                                        f"Retry after {retry_after} seconds."
+                                    ),
+                                }
+                            },
+                        )
+                        await resp(scope, receive, send)
+                        return
+            else:
+                allowed_general, retry_after = self._check_bucket(
+                    self.requests,
+                    client_key,
+                    settings.RATE_LIMIT_REQUESTS,
+                    now,
+                    window_start,
+                )
+                if not allowed_general:
+                    resp = JSONResponse(
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                        headers={"Retry-After": str(retry_after)},
+                        content={
+                            "error": {
+                                "code": "RATE_LIMIT_EXCEEDED",
+                                "message": (
+                                    f"Mutation rate limit exceeded. Maximum {settings.RATE_LIMIT_REQUESTS} "
+                                    f"requests per {settings.RATE_LIMIT_WINDOW_SECONDS} seconds. "
+                                    f"Retry after {retry_after} seconds."
+                                ),
+                            }
+                        },
+                    )
+                    await resp(scope, receive, send)
+                    return
 
         # 3. Streaming body-size enforcement (blocks chunked / Transfer-Encoding bypasses)
         received_bytes = 0

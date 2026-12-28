@@ -28,8 +28,10 @@ import {
 import { ApiError, fetchSecurityPosture } from '@/lib/api';
 import { SecurityPostureBundle } from '@/types/api';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 export default function SecurityDashboardPage() {
+  const { authStatus } = useAuth();
   const [data, setData] = useState<SecurityPostureBundle | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ msg: string; status?: number } | null>(null);
@@ -49,6 +51,7 @@ export default function SecurityDashboardPage() {
   }, []);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     let active = true;
     Promise.resolve().then(() => {
       if (active) void loadData();
@@ -56,7 +59,7 @@ export default function SecurityDashboardPage() {
     return () => {
       active = false;
     };
-  }, [loadData]);
+  }, [authStatus, loadData]);
 
   const ov = data?.overview;
   const sevChartData = data
@@ -65,6 +68,7 @@ export default function SecurityDashboardPage() {
         findings: data.severity.severity_distribution[k] || 0,
       }))
     : [];
+  const hasSeverityData = sevChartData.some((item) => item.findings > 0);
 
   return (
     <Shell>
@@ -110,6 +114,33 @@ export default function SecurityDashboardPage() {
         <div className="p-8 text-center text-xs text-[#6B6558]">Computing live organization security posture...</div>
       ) : data && ov ? (
         <>
+          {(ov.total_assets === 0 || ov.total_findings === 0) && (
+            <section className="card-cream p-5 border-[#D4B56A] space-y-3" aria-label="Getting started">
+              <h2 className="text-sm font-bold text-[#141414]">Build your organization security view</h2>
+              <p className="text-xs text-[#6B6558]">
+                {ov.total_assets === 0
+                  ? 'No assets are registered yet. Add an asset to organize scanner and SBOM results.'
+                  : 'No findings are available yet. Upload a scanner report or SBOM to calculate vulnerability posture.'}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {ov.total_assets === 0 && (
+                  <Link
+                    href="/assets"
+                    className="px-3 py-2 rounded-lg bg-[#111111] text-[#F7F4EC] text-xs font-semibold"
+                  >
+                    Register an Asset
+                  </Link>
+                )}
+                <Link
+                  href="/scans"
+                  className="px-3 py-2 rounded-lg border border-[#D4CBB8] bg-white text-xs font-semibold text-[#141414]"
+                >
+                  Scanner & SBOM Ingestion
+                </Link>
+              </div>
+            </section>
+          )}
+
           {/* Primary KPI Grid */}
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
             <div className="card-cream p-4">
@@ -160,7 +191,15 @@ export default function SecurityDashboardPage() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="card-cream p-5 space-y-3">
               <h2 className="text-sm font-bold text-[#141414]">Severity Distribution (Deduplicated Findings)</h2>
-              <div className="h-60 w-full">
+              {!hasSeverityData ? (
+                <div className="h-60 flex flex-col items-center justify-center gap-2 text-center text-xs text-[#6B6558]">
+                  <p>No findings have been ingested, so there is no severity distribution to chart.</p>
+                  <Link href="/scans" className="font-semibold text-[#8A6D2B] hover:underline">
+                    Upload a scanner report or SBOM
+                  </Link>
+                </div>
+              ) : (
+                <div className="h-60 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={sevChartData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E5E0D4" />
@@ -170,7 +209,8 @@ export default function SecurityDashboardPage() {
                     <Bar dataKey="findings" fill="#111111" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
-              </div>
+                </div>
+              )}
             </div>
 
             <div className="card-cream p-5 space-y-3">

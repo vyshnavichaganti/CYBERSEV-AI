@@ -926,6 +926,7 @@ def execute_scan_ingestion_job(
 
         for raw_rec in parsed["records"]:
             try:
+                rec_nvd_cache = dict(nvd_cache)
                 with db.begin_nested():
                     asset_rec, corr_method, corr_conf = resolve_asset_for_ingestion(
                         db=db,
@@ -942,7 +943,7 @@ def execute_scan_ingestion_job(
                         asset_rec=asset_rec,
                         corr_method=corr_method,
                         corr_confidence=corr_conf,
-                        nvd_cache=nvd_cache,
+                        nvd_cache=rec_nvd_cache,
                         epss_map=epss_map,
                         nvd_client=nvd,
                         kev_client=kev,
@@ -951,6 +952,7 @@ def execute_scan_ingestion_job(
                         defer_reopen=True,
                         actor_user_id=job.uploaded_by_user_id,
                     )
+                nvd_cache.update(rec_nvd_cache)
                 if res["is_duplicate"]:
                     duplicates += 1
                     cand = res.get("reopen_candidate")
@@ -1246,6 +1248,7 @@ def execute_sbom_ingestion_job(
                 comp_accepted = 0
                 comp_dups = 0
                 comp_reopens: Dict[str, Dict[str, Any]] = {}
+                comp_nvd_cache = dict(nvd_cache)
                 with db.begin_nested():
                     ckey = comp["_component_key"]
                     comp_rec = existing_comp_map.get(ckey)
@@ -1313,7 +1316,7 @@ def execute_sbom_ingestion_job(
                             asset_rec=asset_rec,
                             corr_method=f"SBOM_{mc['match_method']}" if asset_rec else corr_method,
                             corr_confidence=mc["match_confidence"],
-                            nvd_cache=nvd_cache,
+                            nvd_cache=comp_nvd_cache,
                             epss_map=epss_map,
                             nvd_client=nvd,
                             kev_client=kev,
@@ -1329,6 +1332,8 @@ def execute_sbom_ingestion_job(
                                 comp_reopens[cand["finding_id"]] = cand
                         else:
                             comp_accepted += 1
+
+                nvd_cache.update(comp_nvd_cache)
 
                 if match["match_status"] == "MATCHED_VULNERABLE":
                     vuln_components += 1

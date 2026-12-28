@@ -16,8 +16,10 @@ import {
 import { ApiError, fetchRemediationAnalytics, fetchSlaPolicies } from '@/lib/api';
 import { RemediationAnalytics, SLAPolicyItem } from '@/types/api';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 export default function RemediationAnalyticsPage() {
+  const { authStatus } = useAuth();
   const [analytics, setAnalytics] = useState<RemediationAnalytics | null>(null);
   const [policies, setPolicies] = useState<SLAPolicyItem[]>([]);
   const [severity, setSeverity] = useState('');
@@ -49,6 +51,7 @@ export default function RemediationAnalyticsPage() {
   }, [severity, environment, statusFilter]);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     let active = true;
     Promise.resolve().then(() => {
       if (active) void loadData();
@@ -56,7 +59,7 @@ export default function RemediationAnalyticsPage() {
     return () => {
       active = false;
     };
-  }, [loadData]);
+  }, [authStatus, loadData]);
 
   const ageData = analytics?.open_findings_by_age
     ? [

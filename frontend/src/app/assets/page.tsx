@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import Shell from '@/components/layout/Shell';
 import {
@@ -27,6 +27,7 @@ import {
 import { AssetCreatePayload, AssetDetailResponse, AssetRecord } from '@/types/api';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
 import { getRiskBandColor } from '@/lib/utils';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 const ASSET_TYPES = [
   'Server',
@@ -85,12 +86,14 @@ const EMPTY_FORM: FormState = {
 };
 
 export default function AssetsPage() {
+  const { authStatus } = useAuth();
   const [items, setItems] = useState<AssetRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const pageSize = 20;
 
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [envFilter, setEnvFilter] = useState('');
   const [critFilter, setCritFilter] = useState('');
   const [sortBy, setSortBy] = useState('created_desc');
@@ -107,13 +110,20 @@ export default function AssetsPage() {
 
   const [selectedDetail, setSelectedDetail] = useState<AssetDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const loadRequestId = useRef(0);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   const loadAssets = useCallback(async () => {
+    const requestId = ++loadRequestId.current;
     setLoading(true);
     setError(null);
     try {
       const res = await fetchAssetsPaged({
-        search: search.trim() || undefined,
+        search: debouncedSearch.trim() || undefined,
         environment: envFilter || undefined,
         business_criticality: critFilter || undefined,
         include_archived: includeArchived,
@@ -121,17 +131,20 @@ export default function AssetsPage() {
         page,
         page_size: pageSize,
       });
+      if (requestId !== loadRequestId.current) return;
       setItems(res.items);
       setTotal(res.total);
     } catch (err: unknown) {
+      if (requestId !== loadRequestId.current) return;
       const status = err instanceof ApiError ? err.status : undefined;
       setError({ msg: err instanceof Error ? err.message : 'Failed to load assets.', status });
     } finally {
-      setLoading(false);
+      if (requestId === loadRequestId.current) setLoading(false);
     }
-  }, [search, envFilter, critFilter, includeArchived, sortBy, page]);
+  }, [debouncedSearch, envFilter, critFilter, includeArchived, sortBy, page]);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     let active = true;
     Promise.resolve().then(() => {
       if (active) void loadAssets();
@@ -139,7 +152,7 @@ export default function AssetsPage() {
     return () => {
       active = false;
     };
-  }, [loadAssets]);
+  }, [authStatus, loadAssets]);
 
   function openCreateForm() {
     setEditingAssetId(null);
@@ -627,8 +640,48 @@ export default function AssetsPage() {
         {loading ? (
           <div className="p-8 text-center text-xs text-[#6B6558]">Loading organization assets...</div>
         ) : items.length === 0 ? (
-          <div className="p-10 text-center text-xs text-[#6B6558]">
-            No matching assets found. Register an asset or adjust filters.
+          <div className="p-8 sm:p-10 text-center text-xs text-[#6B6558] space-y-3">
+            <div className="text-sm font-semibold text-[#141414]">
+              {total === 0 && !search.trim() && !envFilter && !critFilter && !includeArchived
+                ? 'No assets are registered yet.'
+                : 'No assets match the current search and filters.'}
+            </div>
+            <p>
+              {total === 0 && !search.trim() && !envFilter && !critFilter && !includeArchived
+                ? 'Register an organization asset before importing scanner reports or SBOMs.'
+                : 'Try a different search or clear the filters to see all organization assets.'}
+            </p>
+            <div className="flex flex-wrap justify-center gap-2">
+              {total === 0 && !search.trim() && !envFilter && !critFilter && !includeArchived ? (
+                <button
+                  type="button"
+                  onClick={openCreateForm}
+                  className="px-3 py-2 rounded-lg bg-[#111111] text-[#F7F4EC] font-semibold"
+                >
+                  Register Asset
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch('');
+                    setEnvFilter('');
+                    setCritFilter('');
+                    setIncludeArchived(false);
+                    setPage(1);
+                  }}
+                  className="px-3 py-2 rounded-lg border border-[#D4CBB8] bg-white font-semibold text-[#141414]"
+                >
+                  Clear filters
+                </button>
+              )}
+              <Link
+                href="/scans"
+                className="px-3 py-2 rounded-lg border border-[#D4CBB8] bg-white font-semibold text-[#141414]"
+              >
+                Go to Scanning & SBOM
+              </Link>
+            </div>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -699,10 +752,12 @@ export default function AssetsPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3 font-mono-code">
-                      <span className="font-bold text-[#141414]">{asset.finding_count ?? 0}</span>
-                      {(asset.kev_finding_count ?? 0) > 0 && (
+                      <span className="font-bold text-[#141414]">
+                        {asset.open_findings_count ?? asset.finding_count ?? asset.vulnerability_count ?? 0}
+                      </span>
+                      {(asset.kev_findings_count ?? asset.kev_finding_count ?? 0) > 0 && (
                         <span className="ml-1.5 px-1.5 py-0.5 rounded bg-red-100 text-[#B42318] text-[10px] font-bold">
-                          {asset.kev_finding_count} KEV
+                          {asset.kev_findings_count ?? asset.kev_finding_count} KEV
                         </span>
                       )}
                     </td>
@@ -792,15 +847,18 @@ export default function AssetsPage() {
             <>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                 <div className="p-3 rounded-lg bg-[#F7F4EC] border border-[#E5E0D4]">
-                  <div className="text-[#6B6558]">Normalized Findings</div>
+                  <div className="text-[#6B6558]">Open / Total Findings</div>
                   <div className="text-lg font-bold text-[#141414]">
-                    {selectedDetail.finding_count ?? 0}
+                    {selectedDetail.open_findings_count ?? selectedDetail.finding_count ?? selectedDetail.vulnerability_count ?? 0}
+                    {selectedDetail.vulnerability_count !== undefined && (
+                      <span className="text-xs font-normal text-[#6B6558]"> / {selectedDetail.vulnerability_count}</span>
+                    )}
                   </div>
                 </div>
                 <div className="p-3 rounded-lg bg-[#F7F4EC] border border-[#E5E0D4]">
                   <div className="text-[#6B6558]">Ingested Scans / SBOMs</div>
                   <div className="text-lg font-bold text-[#141414]">
-                    {selectedDetail.ingestion_job_count} / {selectedDetail.sbom_count}
+                    {selectedDetail.scan_count ?? selectedDetail.ingestion_job_count ?? 0} / {selectedDetail.sbom_count}
                   </div>
                 </div>
                 <div className="p-3 rounded-lg bg-[#F7F4EC] border border-[#E5E0D4]">

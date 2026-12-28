@@ -12,8 +12,10 @@ import {
 import { ThreatIntelOverviewResponse, ThreatIntelligenceData } from '@/types/api';
 import { getSeverityBadgeBg } from '@/lib/utils';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 export default function IntelligencePage() {
+  const { authStatus } = useAuth();
   const [overview, setOverview] = useState<ThreatIntelOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ msg: string; status?: number } | null>(null);
@@ -46,6 +48,7 @@ export default function IntelligencePage() {
   }, []);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     let active = true;
     Promise.resolve().then(() => {
       if (active) void loadOverview();
@@ -53,7 +56,7 @@ export default function IntelligencePage() {
     return () => {
       active = false;
     };
-  }, [loadOverview]);
+  }, [authStatus, loadOverview]);
 
   async function handleLiveLookup(e: React.FormEvent) {
     e.preventDefault();

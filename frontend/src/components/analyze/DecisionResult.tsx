@@ -1,9 +1,10 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { AnalyzeResponse, FeatureContribution } from '@/types/api';
 import { getSeverityBadgeBg, getRiskBandColor, getSsvcPriorityColor, getRecommendedActionText } from '@/lib/utils';
-import { ShieldAlert, Cpu, Sparkles, AlertOctagon, Lock, Download, PlusCircle, Scale, CheckCircle2, Clock } from 'lucide-react';
+import { ShieldAlert, Cpu, Sparkles, AlertOctagon, Lock, Download, Scale, CheckCircle2, Clock } from 'lucide-react';
 
 interface DecisionResultProps {
   data: AnalyzeResponse;
@@ -12,7 +13,6 @@ interface DecisionResultProps {
 
 export default function DecisionResult({ data, onReset }: DecisionResultProps) {
   const [showTechnical, setShowTechnical] = useState(false);
-  const [savedSuccess, setSavedSuccess] = useState(false);
 
   const ml = data.ml_severity_prediction;
   const risk = data.contextual_risk;
@@ -40,26 +40,6 @@ export default function DecisionResult({ data, onReset }: DecisionResultProps) {
     epssVal,
     kev.is_kev
   );
-
-  const handleSaveDecision = () => {
-    try {
-      const existingStr = localStorage.getItem('cybersev_user_decisions');
-      const existing = existingStr ? JSON.parse(existingStr) : [];
-      const newRecord = {
-        ...data,
-        recAction,
-        saved_at: new Date().toISOString(),
-        is_user_generated: true
-      };
-      // Avoid duplicate CVE ID if already present
-      const filtered = existing.filter((item: { cve_id?: string }) => item.cve_id !== data.cve_id);
-      localStorage.setItem('cybersev_user_decisions', JSON.stringify([newRecord, ...filtered]));
-      setSavedSuccess(true);
-      setTimeout(() => setSavedSuccess(false), 3000);
-    } catch {
-      // LocalStorage access fallback
-    }
-  };
 
   const handleExportDecision = () => {
     const jsonStr = JSON.stringify(data, null, 2);
@@ -350,7 +330,7 @@ export default function DecisionResult({ data, onReset }: DecisionResultProps) {
             </h3>
           </div>
           <span className="px-3 py-1 rounded-full text-xs font-mono-code font-bold bg-red-100 text-red-900 border border-red-300">
-            {data.remediation_urgency?.urgency || 'Urgent'} Tier ({data.remediation_urgency?.max_remediation_window_days || data.remediation_urgency?.sla_days || 7} Days SLA)
+            {data.remediation_urgency?.urgency || 'Urgent'} Tier ({data.remediation_urgency?.max_remediation_window_days ?? data.remediation_urgency?.sla_days ?? 7} Days SLA)
           </span>
         </div>
 
@@ -475,22 +455,13 @@ export default function DecisionResult({ data, onReset }: DecisionResultProps) {
         </div>
 
         <div className="pt-3 flex flex-wrap items-center gap-3 border-t border-[#E5E0D4]">
-          <button
-            onClick={handleSaveDecision}
+          <Link
+            href="/decisions"
             className="px-4 py-2.5 rounded-lg bg-[#111111] text-[#F7F4EC] text-xs font-mono-code font-bold hover:bg-[#282828] transition-all flex items-center gap-2 shadow-xs"
           >
-            {savedSuccess ? (
-              <>
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                <span>Decision Saved!</span>
-              </>
-            ) : (
-              <>
-                <PlusCircle className="w-4 h-4 text-[#B89A5A]" />
-                <span>[ Add to Decisions ]</span>
-              </>
-            )}
-          </button>
+            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            <span>[ Saved to Decisions Backlog ]</span>
+          </Link>
 
           <button
             onClick={handleExportDecision}

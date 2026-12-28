@@ -24,8 +24,10 @@ import {
 } from '@/lib/api';
 import { AssetRecord, IngestionErrorListResponse, IngestionJob } from '@/types/api';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 export default function ScansPage() {
+  const { authStatus } = useAuth();
   const [jobs, setJobs] = useState<IngestionJob[]>([]);
   const [assets, setAssets] = useState<AssetRecord[]>([]);
   const [total, setTotal] = useState(0);
@@ -60,6 +62,7 @@ export default function ScansPage() {
   }, []);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     let active = true;
     Promise.resolve().then(() => {
       if (active) void loadData();
@@ -67,7 +70,7 @@ export default function ScansPage() {
     return () => {
       active = false;
     };
-  }, [loadData]);
+  }, [authStatus, loadData]);
 
   async function handleUpload(e: React.FormEvent) {
     e.preventDefault();

@@ -40,9 +40,18 @@ services:
         value: "127.0.0.1/32,::1/128"
       - key: UPLOAD_STORAGE_DIR
         value: /var/data/cybersev/uploads
+      - key: KEV_CACHE_PATH
+        value: /var/data/cybersev/threat_intel/cisa_kev.json
+      - key: EPSS_CACHE_PATH
+        value: /var/data/cybersev/threat_intel/epss_cache.json
+      # Keep authentication and mutation limits peer-based; read limits are scoped by verified user and API category.
       - key: RATE_LIMIT_BACKEND
         value: memory
       - key: RATE_LIMIT_REQUESTS
+        value: "60"
+      - key: READ_RATE_LIMIT_REQUESTS
+        value: "300"
+      - key: READ_CATEGORY_RATE_LIMIT_REQUESTS
         value: "60"
       - key: AUTH_RATE_LIMIT_REQUESTS
         value: "20"
@@ -80,7 +89,7 @@ services:
     runtime: node
     plan: starter
     rootDir: frontend
-    buildCommand: npm ci && npm run build
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm run start
     healthCheckPath: /health
     envVars:

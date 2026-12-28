@@ -6,14 +6,17 @@ import SectionTabs from '@/components/layout/SectionTabs';
 import { fetchHealth, fetchReadiness, fetchJsonMetrics } from '@/lib/api';
 import { HealthResponse, ReadinessResponse, JsonMetricsResponse } from '@/types/api';
 import { Server, CheckCircle2, AlertTriangle, Clock } from 'lucide-react';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 export default function HealthPage() {
+  const { authStatus } = useAuth();
   const [healthData, setHealthData] = useState<HealthResponse | null>(null);
   const [readinessData, setReadinessData] = useState<ReadinessResponse | null>(null);
   const [metricsData, setMetricsData] = useState<JsonMetricsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     let active = true;
     async function loadHealth() {
       try {
@@ -40,7 +43,7 @@ export default function HealthPage() {
       active = false;
       clearInterval(interval);
     };
-  }, []);
+  }, [authStatus]);
 
   const checks = readinessData?.readiness_checks || {};
   const dbInfo = readinessData?.details?.database;
@@ -76,7 +79,9 @@ export default function HealthPage() {
       status: tiInfo?.kev_loaded ? (tiInfo.kev_is_stale ? 'CACHED/STALE' : 'CACHED') : 'UNAVAILABLE',
       detail: tiInfo?.kev_last_synced_at
         ? `Last synced: ${new Date(tiInfo.kev_last_synced_at).toLocaleString()}`
-        : 'Not synced locally yet',
+        : tiInfo?.kev_catalog_released_at
+          ? `Catalog released: ${new Date(tiInfo.kev_catalog_released_at).toLocaleDateString()} • Not synced locally yet`
+          : 'Not synced locally yet',
     },
     {
       name: 'FIRST EPSS Local Cache',
@@ -207,7 +212,7 @@ export default function HealthPage() {
           <div className="flex items-center justify-between border-b border-[#E5E0D4] pb-3">
             <h3 className="text-xs font-mono-code font-bold text-[#111111] uppercase tracking-wider flex items-center gap-2">
               <Clock className="w-4 h-4 text-[#8A6D2B]" />
-              Live Runtime Telemetry (`/api/v1/metrics/json`)
+              Live Runtime Telemetry (/api/v1/metrics/json)
             </h3>
             <span className="text-[10px] text-[#5E5A52] font-mono-code">Refreshes every 15s</span>
           </div>

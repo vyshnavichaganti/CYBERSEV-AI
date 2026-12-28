@@ -84,13 +84,28 @@ def _resolve_allowed_hosts(
     allowed_origins: List[str],
     raw_hosts: str | None = None,
 ) -> List[str]:
+    render_host = os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip().lower()
     text = raw_hosts if raw_hosts is not None else os.getenv("ALLOWED_HOSTS", "")
     if text and text.strip():
-        return [h.strip().lower() for h in text.split(",") if h.strip()]
+        hosts = []
+        for raw_entry in text.split(","):
+            item = raw_entry.strip().lower()
+            if not item:
+                continue
+            if "://" in item:
+                parsed = urlparse(item).hostname
+                item = parsed.lower() if parsed else item
+            if item not in hosts:
+                hosts.append(item)
+        if render_host and "*" not in hosts and render_host not in hosts:
+            hosts.append(render_host)
+        return hosts
 
     hosts: List[str] = ["localhost", "127.0.0.1", "::1", "backend"]
     if env_name != "production":
         hosts.append("testserver")
+    if render_host and render_host not in hosts:
+        hosts.append(render_host)
     for origin in allowed_origins:
         parsed_host = urlparse(origin).hostname
         if parsed_host and parsed_host.lower() not in hosts:
@@ -133,6 +148,10 @@ class Settings(BaseModel):
             "RATE_LIMIT_REQUESTS",
             "120" if os.getenv("ENVIRONMENT", "development").strip().lower() == "production" else "240",
         )
+    )
+    READ_RATE_LIMIT_REQUESTS: int = int(os.getenv("READ_RATE_LIMIT_REQUESTS", "300"))
+    READ_CATEGORY_RATE_LIMIT_REQUESTS: int = int(
+        os.getenv("READ_CATEGORY_RATE_LIMIT_REQUESTS", "60")
     )
     AUTH_RATE_LIMIT_REQUESTS: int = int(os.getenv("AUTH_RATE_LIMIT_REQUESTS", "20"))
     RATE_LIMIT_WINDOW_SECONDS: int = int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "60"))
@@ -231,6 +250,10 @@ class Settings(BaseModel):
                     "120" if env_name == "production" else "240",
                 )
             ),
+            READ_RATE_LIMIT_REQUESTS=int(os.getenv("READ_RATE_LIMIT_REQUESTS", "300")),
+            READ_CATEGORY_RATE_LIMIT_REQUESTS=int(
+                os.getenv("READ_CATEGORY_RATE_LIMIT_REQUESTS", "60")
+            ),
             AUTH_RATE_LIMIT_REQUESTS=int(os.getenv("AUTH_RATE_LIMIT_REQUESTS", "20")),
             RATE_LIMIT_WINDOW_SECONDS=int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "60")),
             RATE_LIMIT_BACKEND=os.getenv("RATE_LIMIT_BACKEND", "memory"),
@@ -264,6 +287,15 @@ class Settings(BaseModel):
         """Validates critical runtime configuration settings and rejects unsafe production configs."""
         if self.RATE_LIMIT_REQUESTS <= 0:
             raise ValueError(f"Invalid RATE_LIMIT_REQUESTS: {self.RATE_LIMIT_REQUESTS}. Must be > 0.")
+        if self.READ_RATE_LIMIT_REQUESTS <= 0:
+            raise ValueError(
+                f"Invalid READ_RATE_LIMIT_REQUESTS: {self.READ_RATE_LIMIT_REQUESTS}. Must be > 0."
+            )
+        if self.READ_CATEGORY_RATE_LIMIT_REQUESTS <= 0:
+            raise ValueError(
+                "Invalid READ_CATEGORY_RATE_LIMIT_REQUESTS: "
+                f"{self.READ_CATEGORY_RATE_LIMIT_REQUESTS}. Must be > 0."
+            )
         if self.AUTH_RATE_LIMIT_REQUESTS <= 0:
             raise ValueError(f"Invalid AUTH_RATE_LIMIT_REQUESTS: {self.AUTH_RATE_LIMIT_REQUESTS}. Must be > 0.")
         if self.RATE_LIMIT_WINDOW_SECONDS <= 0:

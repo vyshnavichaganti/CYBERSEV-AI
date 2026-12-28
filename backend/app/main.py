@@ -64,8 +64,8 @@ app = FastAPI(
 
 # 1. Custom Security, Logging & Rate-Limit Middlewares (inside CORS)
 app.add_middleware(SecurityHeadersMiddleware)
-app.add_middleware(RequestLoggingMiddleware)
 app.add_middleware(RateLimitMiddleware)
+app.add_middleware(RequestLoggingMiddleware)
 app.add_middleware(TrustedHostValidationMiddleware)
 
 # 2. CORS Configuration (Outermost middleware so 429/413/error responses retain CORS headers)

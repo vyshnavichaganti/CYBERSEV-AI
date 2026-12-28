@@ -613,6 +613,7 @@ class NVDClient:
         timeout_seconds: Optional[float] = None,
         max_retries: Optional[int] = None,
         min_interval_seconds: Optional[float] = None,
+        commit_cache: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """
         Retrieves a CVE record using DB cache + live NVD API 2.0 enrichment.
@@ -780,27 +781,59 @@ class NVDClient:
                     target_rec.last_updated_at = now_ts
                     target_rec.cache_expires_at = cache_expires_ts
 
-                rec = cached_rec or VulnerabilityRecord(cve_id=cve_clean)
-                _populate_record(rec)
-                if cached_rec is None:
-                    db.add(rec)
-                try:
-                    db.commit()
-                except IntegrityError:
-                    db.rollback()
-                    existing_rec = (
-                        db.query(VulnerabilityRecord)
-                        .filter(VulnerabilityRecord.cve_id == cve_clean)
-                        .first()
-                    )
-                    if existing_rec is not None:
-                        _populate_record(existing_rec)
-                        try:
-                            db.commit()
-                        except Exception:
-                            db.rollback()
-                except Exception:
-                    db.rollback()
+                # Never commit or roll back a caller's active nested transaction/savepoint.
+                # Only commit top-level when not inside a nested transaction unless overridden.
+                should_commit = (
+                    not db.in_nested_transaction()
+                    if commit_cache is None
+                    else bool(commit_cache)
+                )
+                if should_commit:
+                    rec = cached_rec or VulnerabilityRecord(cve_id=cve_clean)
+                    _populate_record(rec)
+                    if cached_rec is None:
+                        db.add(rec)
+                    try:
+                        db.commit()
+                    except IntegrityError:
+                        db.rollback()
+                        existing_rec = (
+                            db.query(VulnerabilityRecord)
+                            .filter(VulnerabilityRecord.cve_id == cve_clean)
+                            .first()
+                        )
+                        if existing_rec is not None:
+                            _populate_record(existing_rec)
+                            try:
+                                db.commit()
+                            except Exception:
+                                db.rollback()
+                    except Exception:
+                        db.rollback()
+                else:
+                    # Inside an outer transaction/SAVEPOINT: isolate cache upsert in an inner SAVEPOINT and flush.
+                    try:
+                        with db.begin_nested():
+                            rec = cached_rec or VulnerabilityRecord(cve_id=cve_clean)
+                            _populate_record(rec)
+                            if cached_rec is None:
+                                db.add(rec)
+                            db.flush()
+                    except IntegrityError:
+                        existing_rec = (
+                            db.query(VulnerabilityRecord)
+                            .filter(VulnerabilityRecord.cve_id == cve_clean)
+                            .first()
+                        )
+                        if existing_rec is not None:
+                            try:
+                                with db.begin_nested():
+                                    _populate_record(existing_rec)
+                                    db.flush()
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
 
             parsed.update(
                 {

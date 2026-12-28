@@ -29,8 +29,10 @@ import {
   UserProfile,
 } from '@/types/api';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 export default function ReportsPage() {
+  const { authStatus } = useAuth();
   const [user, setUser] = useState<UserProfile | null>(null);
   const [catalogue, setCatalogue] = useState<ReportCatalogueItem[]>([]);
   const [history, setHistory] = useState<GeneratedReportItem[]>([]);
@@ -73,6 +75,7 @@ export default function ReportsPage() {
   }, [user]);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     let active = true;
     Promise.resolve().then(() => {
       if (active) void loadData();
@@ -80,7 +83,7 @@ export default function ReportsPage() {
     return () => {
       active = false;
     };
-  }, [loadData]);
+  }, [authStatus, loadData]);
 
   const canGenerate = user?.role === 'ADMIN' || user?.role === 'SECURITY_ANALYST';
 
@@ -175,13 +178,13 @@ export default function ReportsPage() {
             <FilePlus2 className="w-4 h-4 text-[#8A6D2B]" />
             Generate Report
           </h2>
-          <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
-            <div className="md:col-span-2">
+          <div className="grid grid-cols-1 md:grid-cols-6 gap-3">
+            <div className="md:col-span-2 min-w-0">
               <label className="block font-semibold mb-1">Report Type</label>
               <select
                 value={selectedType}
                 onChange={(e) => setSelectedType(e.target.value)}
-                className="w-full px-3 py-1.5 rounded bg-[#F7F4EC] border border-[#D4CBB8]"
+                className="w-full min-w-0 px-3 py-1.5 rounded bg-[#F7F4EC] border border-[#D4CBB8]"
               >
                 {catalogue
                   .filter((c) => c.min_role !== 'ADMIN' || user?.role === 'ADMIN')
@@ -192,24 +195,24 @@ export default function ReportsPage() {
                   ))}
               </select>
             </div>
-            <div>
+            <div className="min-w-0">
               <label className="block font-semibold mb-1">Format</label>
               <select
                 value={selectedFormat}
                 onChange={(e) => setSelectedFormat(e.target.value)}
-                className="w-full px-3 py-1.5 rounded bg-[#F7F4EC] border border-[#D4CBB8]"
+                className="w-full min-w-0 px-3 py-1.5 rounded bg-[#F7F4EC] border border-[#D4CBB8]"
               >
                 <option value="PDF">PDF</option>
                 <option value="CSV">CSV</option>
                 <option value="JSON">JSON</option>
               </select>
             </div>
-            <div>
+            <div className="min-w-0">
               <label className="block font-semibold mb-1">Environment Filter</label>
               <select
                 value={environment}
                 onChange={(e) => setEnvironment(e.target.value)}
-                className="w-full px-3 py-1.5 rounded bg-[#F7F4EC] border border-[#D4CBB8]"
+                className="w-full min-w-0 px-3 py-1.5 rounded bg-[#F7F4EC] border border-[#D4CBB8]"
               >
                 <option value="">All Environments</option>
                 <option value="Production">Production</option>
@@ -218,23 +221,24 @@ export default function ReportsPage() {
                 <option value="Development">Development</option>
               </select>
             </div>
-            <div>
+            <div className="md:col-span-2 min-w-0">
               <label className="block font-semibold mb-1">Asset / Severity</label>
-              <div className="flex gap-1.5">
+              <div className="grid grid-cols-2 gap-1.5 min-w-0">
                 <select
                   value={severity}
                   onChange={(e) => setSeverity(e.target.value)}
-                  className="px-2 py-1.5 rounded bg-[#F7F4EC] border border-[#D4CBB8] flex-1"
+                  className="w-full min-w-0 px-2 py-1.5 rounded bg-[#F7F4EC] border border-[#D4CBB8]"
                 >
                   <option value="">All Sev</option>
                   <option value="CRITICAL">CRITICAL</option>
                   <option value="HIGH">HIGH</option>
                   <option value="MEDIUM">MEDIUM</option>
+                  <option value="LOW">LOW</option>
                 </select>
                 <select
                   value={assetId}
                   onChange={(e) => setAssetId(e.target.value)}
-                  className="px-2 py-1.5 rounded bg-[#F7F4EC] border border-[#D4CBB8] flex-1"
+                  className="w-full min-w-0 px-2 py-1.5 rounded bg-[#F7F4EC] border border-[#D4CBB8]"
                 >
                   <option value="">All Assets</option>
                   {assets.map((a) => (

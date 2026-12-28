@@ -16,10 +16,13 @@ from backend.app.schemas.queue import (
 )
 from backend.app.db.session import get_db
 from backend.app.db.models import (
+    AssetRecord,
+    FindingRecord,
     VulnerabilityRecord,
     VulnerabilityAssetMapping,
     UserRecord,
 )
+from backend.app.services.sla_service import is_active_finding_status
 from src.risk_engine.prioritization_engine import PrioritizationEngine
 from src.asset_context.asset_model import AssetContext
 from src.risk_engine.recommendations import RecommendationEngine
@@ -51,11 +54,86 @@ def _build_queue_from_db(
         .all()
     )
     candidates = []
+    seen_pairs = set()
 
+    # 1. Include active normalized FindingRecords scoped to org_id
+    active_findings = (
+        db.query(FindingRecord)
+        .filter(FindingRecord.org_id == org_id)
+        .all()
+    )
+    asset_map = {
+        a.asset_id: a
+        for a in db.query(AssetRecord).filter(AssetRecord.org_id == org_id).all()
+    }
+    for f in active_findings:
+        if not is_active_finding_status(f.status):
+            continue
+        asset_rec = asset_map.get(f.asset_id) if f.asset_id else None
+        if asset_rec is not None:
+            asset_ctx = AssetContext(
+                asset_id=asset_rec.asset_id,
+                asset_name=asset_rec.asset_name,
+                asset_type=asset_rec.asset_type,
+                environment=asset_rec.environment,
+                criticality=asset_rec.criticality if asset_rec.criticality is not None else 0.50,
+                internet_facing=bool(asset_rec.internet_facing),
+                contains_sensitive_data=bool(asset_rec.contains_sensitive_data),
+                affected_software=str(asset_rec.affected_software or "unknown"),
+                owner_team=asset_rec.owner_team or "SecOps",
+                patch_available=bool(asset_rec.patch_available),
+                operating_environment=asset_rec.operating_environment or "Linux",
+                is_simulated_demo_data=bool(asset_rec.is_demo),
+            )
+        else:
+            asset_ctx = AssetContext(
+                asset_id=f.asset_id or "UNMAPPED",
+                asset_name="Unmapped Asset",
+                asset_type="Application Server",
+                environment="Production",
+                criticality=0.50,
+                internet_facing=False,
+                contains_sensitive_data=False,
+                affected_software=f.package_name or "unknown",
+                owner_team=f.owner_team or "SecOps",
+                patch_available=bool(f.fixed_version),
+                operating_environment="Linux",
+                is_simulated_demo_data=False,
+            )
+
+        adv_id = (f.cve_id or f.advisory_id or f.id).strip()
+        if f.cve_id and f.asset_id:
+            seen_pairs.add((f.cve_id.strip().upper(), f.asset_id))
+        cwe_first = None
+        if f.cwe_ids_json:
+            try:
+                cwe_list = json.loads(f.cwe_ids_json)
+                if isinstance(cwe_list, list) and cwe_list:
+                    cwe_first = str(cwe_list[0])
+            except Exception:
+                cwe_first = None
+        eff_sev = f.cvss_severity or f.ml_predicted_severity or f.scanner_severity or "MEDIUM"
+        candidates.append(
+            {
+                "id": f.id,
+                "cve_id": adv_id,
+                "description": f.description or f.title or f"Normalized finding for {f.package_name}",
+                "predicted_severity": eff_sev.upper() if eff_sev.upper() in ("LOW", "MEDIUM", "HIGH", "CRITICAL") else "MEDIUM",
+                "cvss_score": f.cvss_score,
+                "epss_score": f.epss_score,
+                "is_kev": bool(f.is_kev),
+                "cwe_id": cwe_first,
+                "asset": asset_ctx,
+            }
+        )
+
+    # 2. Include legacy VulnerabilityAssetMapping rows not already represented in active FindingRecords
     for m in mappings:
         vuln = m.vulnerability
         asset_rec = m.asset
         if not vuln or not asset_rec or asset_rec.org_id != org_id:
+            continue
+        if (vuln.cve_id.strip().upper(), asset_rec.asset_id) in seen_pairs:
             continue
 
         intel = vuln.threat_intel

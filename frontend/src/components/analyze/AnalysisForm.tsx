@@ -1,15 +1,17 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Search, Sparkles, AlertCircle, RefreshCw, Download } from 'lucide-react';
-import { AnalyzeRequest, AnalyzeResponse } from '@/types/api';
-import { analyzeAdvisory, lookupCve } from '@/lib/api';
+import { AnalyzeRequest, AnalyzeResponse, AssetRecord } from '@/types/api';
+import { analyzeAdvisory, fetchAssetsPaged, lookupCve } from '@/lib/api';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 interface AnalysisFormProps {
   onAnalysisComplete: (result: AnalyzeResponse) => void;
 }
 
 export default function AnalysisForm({ onAnalysisComplete }: AnalysisFormProps) {
+  const { authStatus } = useAuth();
   const [analysisMode, setAnalysisMode] = useState<'vulnerability' | 'security_log' | 'network_traffic'>('vulnerability');
   const [cveId, setCveId] = useState('CVE-2023-25690');
   const [description, setDescription] = useState(
@@ -17,7 +19,22 @@ export default function AnalysisForm({ onAnalysisComplete }: AnalysisFormProps) 
   );
   const [cpeVendor, setCpeVendor] = useState('apache');
   const [cpeProduct, setCpeProduct] = useState('http_server');
+  const [assets, setAssets] = useState<AssetRecord[]>([]);
+  const [selectedAssetId, setSelectedAssetId] = useState('');
   const [assetCriticality, setAssetCriticality] = useState<number>(0.90);
+
+  useEffect(() => {
+    if (authStatus !== 'authenticated') return;
+    let active = true;
+    fetchAssetsPaged({ page: 1, page_size: 100 })
+      .then((res) => {
+        if (active) setAssets(res.items);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [authStatus]);
 
   const [isLoading, setIsLoading] = useState(false);
   const [isFetchingCve, setIsFetchingCve] = useState(false);
@@ -79,7 +96,8 @@ export default function AnalysisForm({ onAnalysisComplete }: AnalysisFormProps) 
         description,
         cpe_vendor: cpeVendor,
         cpe_product: cpeProduct,
-        asset_criticality: assetCriticality
+        asset_id: selectedAssetId || undefined,
+        asset_criticality: selectedAssetId ? undefined : assetCriticality
       };
 
       const res = await analyzeAdvisory(payload);
@@ -156,10 +174,11 @@ export default function AnalysisForm({ onAnalysisComplete }: AnalysisFormProps) 
             <span>Mode: {analysisMode === 'security_log' ? 'Security Log Analysis' : 'Network Traffic / Attack Event'} (Experimental)</span>
           </div>
           <p className="text-xs text-[#5E5A52] font-sans leading-relaxed">
-            <strong className="text-[#111111]">Labeled Dataset & Dedicated Model Required:</strong> The current production model (<code className="bg-[#FFFFFF] px-1 rounded">exp3_lr_combined_balanced</code>) is trained strictly on vulnerability disclosure text and CPE metadata at time $t=0$. To analyze raw security logs or packet capture streams, a dedicated model must be trained on labeled log/network telemetry.
+            <strong className="text-[#111111]">Labeled Dataset & Dedicated Model Required:</strong> The current production model (<code className="bg-[#FFFFFF] px-1 rounded">exp3_lr_combined_balanced</code>) is trained strictly on vulnerability disclosure text and CPE metadata at disclosure time (t=0). To analyze raw security logs or packet capture streams, a dedicated model must be trained on labeled log/network telemetry.
           </p>
           <div className="pt-2 flex gap-3">
             <button
+              type="button"
               onClick={() => setAnalysisMode('vulnerability')}
               className="px-3 py-1.5 rounded bg-[#111111] text-[#F7F4EC] font-mono-code font-bold text-xs hover:bg-[#282828]"
             >
@@ -170,6 +189,7 @@ export default function AnalysisForm({ onAnalysisComplete }: AnalysisFormProps) 
       )}
 
       {/* Main Input Card */}
+      {analysisMode === 'vulnerability' && (
       <div className="card-cream p-6 md:p-8 space-y-6">
         <form onSubmit={handleSubmit} className="space-y-6">
           {/* CVE Lookup Bar */}
@@ -214,7 +234,7 @@ export default function AnalysisForm({ onAnalysisComplete }: AnalysisFormProps) 
               <label htmlFor="description" className="font-bold text-[#111111]">
                 Vulnerability Advisory Description *
               </label>
-              <span className="text-[#8A6D2B] text-[11px]">Time $t=0$ Information</span>
+              <span className="text-[#8A6D2B] text-[11px]">Disclosure-Time (t=0) Information</span>
             </div>
 
             <textarea
@@ -228,8 +248,8 @@ export default function AnalysisForm({ onAnalysisComplete }: AnalysisFormProps) 
             />
           </div>
 
-          {/* Form Fields: Vendor, Product, Asset Criticality */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs font-mono-code">
+          {/* Form Fields: Vendor, Product, Asset Context */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-xs font-mono-code">
             <div>
               <label className="text-[#5E5A52] block mb-1">CPE Vendor:</label>
               <input
@@ -253,11 +273,28 @@ export default function AnalysisForm({ onAnalysisComplete }: AnalysisFormProps) 
             </div>
 
             <div>
-              <label className="text-[#5E5A52] block mb-1">Asset Criticality:</label>
+              <label className="text-[#5E5A52] block mb-1">Target DB Asset (Optional):</label>
+              <select
+                value={selectedAssetId}
+                onChange={(e) => setSelectedAssetId(e.target.value)}
+                className="w-full bg-[#FFFFFF] border border-[#E5E0D4] rounded-lg p-2.5 text-[#111111] focus:outline-none focus:border-[#B89A5A]"
+              >
+                <option value="">Ad-hoc / Manual Criticality</option>
+                {assets.map((a) => (
+                  <option key={a.asset_id} value={a.asset_id}>
+                    {a.asset_name} ({a.environment})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="text-[#5E5A52] block mb-1">Fallback Asset Criticality:</label>
               <select
                 value={assetCriticality}
+                disabled={Boolean(selectedAssetId)}
                 onChange={(e) => setAssetCriticality(parseFloat(e.target.value))}
-                className="w-full bg-[#FFFFFF] border border-[#E5E0D4] rounded-lg p-2.5 text-[#111111] focus:outline-none focus:border-[#B89A5A]"
+                className="w-full bg-[#FFFFFF] border border-[#E5E0D4] rounded-lg p-2.5 text-[#111111] focus:outline-none focus:border-[#B89A5A] disabled:opacity-50"
               >
                 <option value={0.90}>Critical (0.90)</option>
                 <option value={0.75}>High (0.75)</option>
@@ -283,6 +320,7 @@ export default function AnalysisForm({ onAnalysisComplete }: AnalysisFormProps) 
           </button>
         </form>
       </div>
+      )}
 
       {/* Backend API Error Display */}
       {errorMsg && (

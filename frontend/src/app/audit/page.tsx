@@ -15,15 +15,17 @@ import {
 import { ApiError, fetchAuditLogs, verifyAuditCertificate } from '@/lib/api';
 import { AuditLogEntry, VerifyAuditResponse } from '@/types/api';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 const SAMPLE_TEST_VECTOR = {
   cve_id: 'CVE-2023-25690',
   canonical_report_hash: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
   digital_signature:
-    'SHA512-INTEGRITY-TAG:bad-placeholder-signature-replace-with-analyze-output',
+    'HMAC-SHA512:v3:k1:' + '0'.repeat(128),
 };
 
 export default function AuditPage() {
+  const { authStatus } = useAuth();
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ msg: string; status?: number } | null>(null);
@@ -60,6 +62,7 @@ export default function AuditPage() {
   }, [actionFilter]);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     let active = true;
     Promise.resolve().then(() => {
       if (active) void loadLogs();
@@ -67,7 +70,7 @@ export default function AuditPage() {
     return () => {
       active = false;
     };
-  }, [loadLogs]);
+  }, [authStatus, loadLogs]);
 
   async function handleVerifyDigest(e: React.FormEvent) {
     e.preventDefault();
@@ -122,7 +125,7 @@ export default function AuditPage() {
               Audit Logs
             </h2>
             <p className="text-xs text-[#5E5A52] mt-1 font-sans">
-              Organization-scoped immutable security and administrative audit events (ADMIN access enforced), plus canonical SHA-256 / domain-separated SHA-512 integrity digest verification (simulated FIPS 203/204 placeholder interface, not native FIPS 204 ML-DSA-65).
+              Organization-scoped immutable security and administrative audit events (ADMIN access enforced), plus RFC 8785 JCS SHA-256 and keyed HMAC-SHA512 audit certificate verification (symmetric server-managed key rotation; not native FIPS 204 ML-DSA-65).
             </p>
           </div>
           <button
@@ -183,7 +186,7 @@ export default function AuditPage() {
               required
               value={sigInput}
               onChange={(e) => setSigInput(e.target.value)}
-              placeholder="SHA512-INTEGRITY-TAG:... or legacy ML-DSA-65-SIG:..."
+              placeholder="HMAC-SHA512:v3:<key_id>:<hex> or legacy v2 signature"
               className="px-3 py-2 rounded-lg bg-[#FFFFFF] border border-[#E5E0D4] font-mono-code"
             />
           </div>

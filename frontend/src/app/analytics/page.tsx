@@ -30,8 +30,10 @@ import {
   SecurityPostureBundle,
 } from '@/types/api';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 export default function PostureAnalyticsPage() {
+  const { authStatus } = useAuth();
   const [posture, setPosture] = useState<SecurityPostureBundle | null>(null);
   const [prio, setPrio] = useState<PrioritizationAnalytics | null>(null);
   const [sbom, setSbom] = useState<SbomAnalytics | null>(null);
@@ -80,6 +82,7 @@ export default function PostureAnalyticsPage() {
   }, [startDate, endDate, severity, environment, assetId, statusFilter]);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     let active = true;
     Promise.resolve().then(() => {
       if (active) void loadData();
@@ -87,7 +90,7 @@ export default function PostureAnalyticsPage() {
     return () => {
       active = false;
     };
-  }, [loadData]);
+  }, [authStatus, loadData]);
 
   const riskBandData = posture
     ? Object.entries(posture.severity.contextual_risk_distribution).map(([band, count]) => ({
@@ -104,6 +107,19 @@ export default function PostureAnalyticsPage() {
         { bucket: '< 0.1', count: posture.threat_intelligence.epss_distribution.low_lt_0_1 || 0 },
         { bucket: 'Unavail.', count: posture.threat_intelligence.epss_distribution.unavailable || 0 },
       ]
+    : [];
+  const hasRiskBandData = riskBandData.some((item) => item.count > 0);
+  const hasEpssData = epssDistData.some((item) => item.count > 0);
+  const intelligenceCacheStatuses = posture
+    ? Object.entries(posture.threat_intelligence.upstream_feed_status)
+        .filter(([key, value]) => key.endsWith('_records_by_status') && value !== null && typeof value === 'object')
+        .flatMap(([key, value]) =>
+          Object.entries(value as Record<string, unknown>).map(([status, count]) => ({
+            feed: key.replace('_records_by_status', '').toUpperCase(),
+            status,
+            count,
+          }))
+        )
     : [];
 
   return (
@@ -206,7 +222,19 @@ export default function PostureAnalyticsPage() {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="card-cream p-5 space-y-2">
               <h2 className="text-sm font-bold text-[#141414]">Contextual Risk Distribution</h2>
-              <div className="h-52 w-full">
+              {!hasRiskBandData ? (
+                <div className="h-52 flex flex-col items-center justify-center gap-2 text-center text-xs text-[#6B6558]">
+                  <p>
+                    {posture.severity.total_findings === 0
+                      ? 'No findings match this scope yet, so contextual risk cannot be charted.'
+                      : 'No findings in this scope have a calculated contextual risk score.'}
+                  </p>
+                  <Link href="/scans" className="font-semibold text-[#8A6D2B] hover:underline">
+                    Ingest scanner or SBOM data
+                  </Link>
+                </div>
+              ) : (
+                <div className="h-52 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={riskBandData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E5E0D4" />
@@ -216,12 +244,18 @@ export default function PostureAnalyticsPage() {
                     <Bar dataKey="count" fill="#8A6D2B" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
-              </div>
+                </div>
+              )}
             </div>
 
             <div className="card-cream p-5 space-y-2">
               <h2 className="text-sm font-bold text-[#141414]">EPSS Probability Histogram</h2>
-              <div className="h-52 w-full">
+              {!hasEpssData ? (
+                <div className="h-52 flex items-center justify-center text-center text-xs text-[#6B6558]">
+                  No EPSS observations are available for the current finding scope.
+                </div>
+              ) : (
+                <div className="h-52 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={epssDistData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E5E0D4" />
@@ -231,7 +265,8 @@ export default function PostureAnalyticsPage() {
                     <Bar dataKey="count" fill="#111111" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
-              </div>
+                </div>
+              )}
             </div>
 
             <div className="card-cream p-5 space-y-2">
@@ -272,6 +307,25 @@ export default function PostureAnalyticsPage() {
                   </div>
                 ))}
               </div>
+              <p className="text-[11px] text-[#6B6558]">
+                {posture.threat_intelligence.total_findings === 0
+                  ? 'No findings are available to enrich. Upload scanner or SBOM data to begin.'
+                  : 'Unavailable intelligence is tracked separately from zero matching exposures; cache-record statuses and freshness are listed below.'}
+              </p>
+              {intelligenceCacheStatuses.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5 text-[10px]">
+                  {intelligenceCacheStatuses.map((entry) => (
+                    <span
+                      key={`${entry.feed}-${entry.status}`}
+                      className="px-2 py-1 rounded bg-[#F7F4EC] border border-[#E5E0D4]"
+                    >
+                      {entry.feed}: {entry.status} ({String(entry.count)})
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[10px] text-[#6B6558]">Threat-intelligence cache status is not available in this response.</p>
+              )}
               <div className="text-[11px] text-[#524C40]">
                 KEV Exposed: <strong>{posture.threat_intelligence.kev_exposure_count}</strong> (7d new:{' '}
                 <strong>{posture.threat_intelligence.newly_observed_kev_7d}</strong>) • Known Fix:{' '}
@@ -306,8 +360,19 @@ export default function PostureAnalyticsPage() {
                 SBOM & Repeated Vulnerable Dependencies ({sbom.total_components})
               </h2>
               <div className="font-mono-code space-y-1">
-                <div>Documents: {sbom.total_sbom_documents} | Vulnerable Comps: <strong className="text-[#B42318]">{sbom.components_with_known_cves}</strong></div>
-                <div>Clean: <strong className="text-[#18794E]">{sbom.clean_matched_components}</strong> | Unresolved: <strong className="text-[#B7791F]">{sbom.unresolved_components}</strong></div>
+                {sbom.total_components === 0 ? (
+                  <div className="space-y-2 text-[#6B6558]">
+                    <p>No SBOM components are available for analysis yet.</p>
+                    <Link href="/sbom" className="inline-block font-semibold text-[#8A6D2B] hover:underline">
+                      Ingest an SBOM
+                    </Link>
+                  </div>
+                ) : (
+                  <>
+                    <div>Documents: {sbom.total_sbom_documents} | Vulnerable Comps: <strong className="text-[#B42318]">{sbom.components_with_known_cves}</strong></div>
+                    <div>Clean: <strong className="text-[#18794E]">{sbom.clean_matched_components}</strong> | Unresolved: <strong className="text-[#B7791F]">{sbom.unresolved_components}</strong></div>
+                  </>
+                )}
                 {sbom.repeated_vulnerable_dependencies.slice(0, 4).map((dep, i) => (
                   <div key={i} className="text-[11px] text-[#524C40]">
                     • {dep.ecosystem}:{dep.package_name}@{dep.version || '*'} ({dep.occurrences}x across {dep.affected_assets_count} assets)

@@ -17,6 +17,16 @@ CVE_PATTERN = re.compile(r"^CVE-\d{4}-\d{4,}$")
 CACHE_FILE_PATH = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "data", "interim", "epss_cache.json")
 )
+
+
+def resolve_epss_cache_path(explicit_path: Optional[str] = None) -> str:
+    """Resolves EPSS cache JSON path, honoring `EPSS_CACHE_PATH` when not overridden."""
+    if explicit_path is not None and str(explicit_path).strip():
+        return os.path.abspath(explicit_path)
+    env_path = os.getenv("EPSS_CACHE_PATH", "").strip()
+    if env_path:
+        return os.path.abspath(env_path)
+    return CACHE_FILE_PATH
 DEFAULT_EPSS_API_URL = "https://api.first.org/data/v1/epss"
 
 _EPSS_SINGLETON_LOCK = threading.Lock()
@@ -40,14 +50,14 @@ class EPSSClient:
     def __init__(
         self,
         api_url: Optional[str] = None,
-        cache_path: str = CACHE_FILE_PATH,
+        cache_path: Optional[str] = None,
         timeout_seconds: float = 6.0,
         cache_ttl_hours: float = 72.0,
         max_retries: int = 2,
         backoff_base_seconds: float = 0.25,
     ):
         self.api_url = api_url or os.getenv("EPSS_FEED_URL", DEFAULT_EPSS_API_URL)
-        self.cache_path = os.path.abspath(cache_path)
+        self.cache_path = resolve_epss_cache_path(cache_path)
         self.timeout_seconds = timeout_seconds
         self.cache_ttl_seconds = cache_ttl_hours * 3600.0
         self.max_retries = max_retries

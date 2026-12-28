@@ -1,30 +1,46 @@
 'use client';
 
-import React, { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { Suspense, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Shell from '@/components/layout/Shell';
 import { Shield, LogIn, UserPlus, AlertCircle, CheckCircle2 } from 'lucide-react';
-import { loginUser, registerOrganization } from '@/lib/api';
+import { ApiError, loginUser, registerOrganization } from '@/lib/api';
+import { useAuth } from '@/components/auth/AuthProvider';
 
-export default function LoginPage() {
+function LoginContent() {
   const router = useRouter();
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const searchParams = useSearchParams();
+  const { authenticate } = useAuth();
+  const [mode, setMode] = useState<'login' | 'register'>(
+    searchParams.get('mode') === 'register' ? 'register' : 'login'
+  );
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [orgName, setOrgName] = useState('');
   const [fullName, setFullName] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorStatus, setErrorStatus] = useState<number | undefined>();
   const [success, setSuccess] = useState<string | null>(null);
+
+  function getPostAuthDestination(): string {
+    const requested = searchParams.get('next');
+    if (requested?.startsWith('/') && !requested.startsWith('//') && !requested.startsWith('/login')) {
+      return requested;
+    }
+    return '/dashboard';
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setErrorStatus(undefined);
     setSuccess(null);
     setLoading(true);
     try {
       if (mode === 'login') {
         const res = await loginUser(email.trim(), password);
+        authenticate(res.user);
         setSuccess(`Signed in as ${res.user.email} (${res.user.role})`);
       } else {
         const res = await registerOrganization({
@@ -33,20 +49,21 @@ export default function LoginPage() {
           full_name: fullName.trim(),
           password,
         });
+        authenticate(res.user);
         setSuccess(`Registered organization ${res.user.organization_name || res.user.org_id}`);
       }
       setTimeout(() => {
-        router.push('/assets');
+        router.replace(getPostAuthDestination());
       }, 400);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Authentication failed.');
+      setErrorStatus(err instanceof ApiError ? err.status : undefined);
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <Shell>
     <div className="max-w-lg mx-auto mt-8 card-cream p-7">
       <div className="flex items-center gap-3 mb-5">
         <div className="w-10 h-10 rounded-lg bg-[#111111] flex items-center justify-center border border-[#333333]">
@@ -66,6 +83,7 @@ export default function LoginPage() {
           onClick={() => {
             setMode('login');
             setError(null);
+            setErrorStatus(undefined);
           }}
           className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-md text-xs font-semibold transition-all ${
             mode === 'login'
@@ -81,6 +99,7 @@ export default function LoginPage() {
           onClick={() => {
             setMode('register');
             setError(null);
+            setErrorStatus(undefined);
           }}
           className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-md text-xs font-semibold transition-all ${
             mode === 'register'
@@ -94,7 +113,14 @@ export default function LoginPage() {
       </div>
 
       {error && (
-        <div className="mb-4 p-3 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B] flex items-start gap-2">
+        <div
+          role="alert"
+          className={`mb-4 p-3 rounded-lg border text-xs flex items-start gap-2 ${
+            errorStatus === 429
+              ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
+              : 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+          }`}
+        >
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
           <span>{error}</span>
         </div>
@@ -179,6 +205,15 @@ export default function LoginPage() {
         </button>
       </form>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Shell>
+      <Suspense fallback={<div className="p-8 text-xs text-[#6B6558]">Loading organization access...</div>}>
+        <LoginContent />
+      </Suspense>
     </Shell>
   );
 }

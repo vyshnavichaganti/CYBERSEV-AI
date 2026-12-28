@@ -7,9 +7,11 @@ import { ApiError, fetchDecisionById } from '@/lib/api';
 import { PersistedDecisionRecord } from '@/types/api';
 import { getRiskBandColor, getSeverityBadgeBg, getSsvcPriorityColor } from '@/lib/utils';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
+import { useAuth } from '@/components/auth/AuthProvider';
 import { ArrowLeft, Loader2, ShieldAlert } from 'lucide-react';
 
 export default function DecisionDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { authStatus } = useAuth();
   const { id } = use(params);
   const decodedId = decodeURIComponent(id);
 
@@ -36,6 +38,7 @@ export default function DecisionDetailPage({ params }: { params: Promise<{ id: s
   }, [decodedId]);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     let active = true;
     Promise.resolve().then(() => {
       if (active) void loadData();
@@ -43,7 +46,7 @@ export default function DecisionDetailPage({ params }: { params: Promise<{ id: s
     return () => {
       active = false;
     };
-  }, [loadData]);
+  }, [authStatus, loadData]);
 
   return (
     <Shell>

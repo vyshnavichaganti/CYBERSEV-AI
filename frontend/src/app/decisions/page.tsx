@@ -9,8 +9,10 @@ import { ApiError, fetchDecisions } from '@/lib/api';
 import { PersistedDecisionRecord } from '@/types/api';
 import { getSeverityBadgeBg, getRiskBandColor, getSsvcPriorityColor } from '@/lib/utils';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 export default function DecisionsPage() {
+  const { authStatus } = useAuth();
   const [decisions, setDecisions] = useState<PersistedDecisionRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ msg: string; status?: number } | null>(null);
@@ -42,6 +44,7 @@ export default function DecisionsPage() {
   }, [severityFilter, priorityFilter, searchTerm]);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     let active = true;
     Promise.resolve().then(() => {
       if (active) void loadDecisions();
@@ -49,7 +52,7 @@ export default function DecisionsPage() {
     return () => {
       active = false;
     };
-  }, [loadDecisions]);
+  }, [authStatus, loadDecisions]);
 
   return (
     <Shell>
@@ -61,7 +64,7 @@ export default function DecisionsPage() {
               Security Decisions Backlog
             </h2>
             <p className="text-xs text-[#5E5A52] mt-1 font-sans">
-              Persisted organization vulnerability evaluations created via Analyze CVE Advisory (`GET /api/v1/decisions`).
+              Persisted organization vulnerability evaluations created via Analyze CVE Advisory (/api/v1/decisions).
             </p>
           </div>
           <div className="flex items-center gap-2">

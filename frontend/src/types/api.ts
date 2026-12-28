@@ -142,6 +142,7 @@ export interface AnalyzeRequest {
   cpe_vendor?: string;
   cpe_product?: string;
   epss_score?: number | null;
+  asset_id?: string;
   asset_criticality?: number;
 }
 
@@ -217,6 +218,12 @@ export interface ReadinessResponse {
       kev_loaded: boolean;
       kev_is_stale: boolean;
       kev_last_synced_at?: string | null;
+      kev_catalog_released_at?: string | null;
+      kev_catalog_date_status?: string;
+      kev_catalog_is_stale?: boolean;
+      kev_sync_is_stale?: boolean;
+      kev_sync_freshness_status?: string;
+      kev_sync_status?: string;
       epss_cached_records?: number;
       epss_last_checked_at?: string | null;
       nvd_cached_records?: number;
@@ -329,6 +336,11 @@ export interface AssetRecord {
   composite_exposure_factor: number;
   status?: string;
   vulnerability_count?: number;
+  open_findings_count?: number;
+  resolved_findings_count?: number;
+  closed_findings_count?: number;
+  overdue_findings_count?: number;
+  kev_findings_count?: number;
   finding_count?: number;
   kev_finding_count?: number;
   max_risk_score?: number | null;
@@ -347,7 +359,8 @@ export interface AssetHistoryEvent {
 }
 
 export interface AssetDetailResponse extends AssetRecord {
-  ingestion_job_count: number;
+  scan_count?: number;
+  ingestion_job_count?: number;
   sbom_count: number;
   recent_history: AssetHistoryEvent[];
 }

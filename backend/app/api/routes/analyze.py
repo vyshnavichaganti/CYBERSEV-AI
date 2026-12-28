@@ -10,10 +10,11 @@ from backend.app.core.security import validate_no_forbidden_ml_inputs
 from backend.app.services.pqc_service import PQCSubsystem, compute_evaluation_fingerprint
 from backend.app.services.audit_service import record_audit_event
 from backend.app.db.session import get_db
-from backend.app.db.models import RiskEvaluationRecord, AssetRecord, UserRecord
+from backend.app.db.models import RiskEvaluationRecord, AssetRecord, UserRecord, VulnerabilityRecord
 from src.threat_intelligence.epss_client import EPSSClient, get_epss_client
 from src.threat_intelligence.kev_client import KEVClient, get_kev_client
 from src.threat_intelligence.cwe_registry import CWERegistry
+from backend.app.api.routes.threat_intel import KNOWN_CVE_CWE_MAPPING
 from src.asset_context.asset_model import AssetContext
 from src.risk_engine.prioritization_engine import (
     determine_remediation_urgency,
@@ -214,10 +215,14 @@ def _execute_analysis(
     )
     res["prioritization_explanation"] = p_xai
 
-    # 7. CWE Classification
-    cwe_id = payload.cwe_id
-    if not cwe_id and is_kev:
-        cwe_id = "CWE-78"
+    # 7. CWE Classification (resolve from request, cached VulnerabilityRecord, or vetted mapping; never fabricate CWE-78)
+    cwe_id = payload.cwe_id.strip().upper() if payload.cwe_id and payload.cwe_id.strip() else None
+    if not cwe_id and db is not None:
+        vuln_rec = db.query(VulnerabilityRecord.cwe_id).filter(VulnerabilityRecord.cve_id == cve_id).first()
+        if vuln_rec and vuln_rec[0]:
+            cwe_id = str(vuln_rec[0]).strip().upper()
+    if not cwe_id:
+        cwe_id = KNOWN_CVE_CWE_MAPPING.get(cve_id)
     if cwe_id:
         res["cwe_details"] = CWERegistry.get(cwe_id)
 

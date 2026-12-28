@@ -11,9 +11,26 @@ import {
   ClipboardCheck,
   PieChart,
   Server,
+  Shield,
+  type LucideIcon,
 } from 'lucide-react';
 
-const NAV_ITEMS = [
+type NavigationItem = {
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  prefixes: string[];
+  highlight?: boolean;
+};
+
+const ORGANIZATION_ACCESS_ITEM: NavigationItem = {
+  href: '/login',
+  label: 'Organization Access',
+  icon: Shield,
+  prefixes: ['/login'],
+};
+
+const NAV_ITEMS: NavigationItem[] = [
   {
     href: '/dashboard',
     label: 'Dashboard',
@@ -73,14 +90,19 @@ export default function Sidebar({
   onClose?: () => void;
 }) {
   const pathname = usePathname() || '/';
+  const isOrganizationAccessRoute =
+    pathname === '/login' || pathname.startsWith('/login/');
+  const navItems = isOrganizationAccessRoute
+    ? [ORGANIZATION_ACCESS_ITEM, ...NAV_ITEMS]
+    : NAV_ITEMS;
   const bestMatchHref =
-    NAV_ITEMS.filter((item) =>
+    navItems.filter((item) =>
       item.prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`))
     )[0]?.href || '';
 
   const renderLinks = (closeOnClick = false) => (
     <nav className="space-y-1.5" aria-label="Primary Workspace Navigation">
-      {NAV_ITEMS.map((item) => {
+      {navItems.map((item) => {
         const Icon = item.icon;
         const isActive = item.href === bestMatchHref;
 
@@ -89,11 +111,12 @@ export default function Sidebar({
             <Link
               key={item.href}
               href={item.href}
+              aria-current={isActive ? 'page' : undefined}
               onClick={closeOnClick ? onClose : undefined}
-              className={`flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-bold transition-all shadow-xs ${
+              className={`flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-bold transition-all ${
                 isActive
-                  ? 'bg-[#111111] text-[#F7F4EC] border border-[#B89A5A]'
-                  : 'bg-[#111111] text-[#F7F4EC] hover:bg-[#282828]'
+                  ? 'bg-[#111111] text-[#F7F4EC] border border-[#B89A5A] shadow-xs'
+                  : 'text-[#5E5A52] hover:text-[#111111] hover:bg-[#F7F4EC]'
               }`}
             >
               <Icon className="w-4 h-4 text-[#B89A5A] shrink-0" />
@@ -106,6 +129,7 @@ export default function Sidebar({
           <Link
             key={item.href}
             href={item.href}
+            aria-current={isActive ? 'page' : undefined}
             onClick={closeOnClick ? onClose : undefined}
             className={`flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium transition-all ${
               isActive

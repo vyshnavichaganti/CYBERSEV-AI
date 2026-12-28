@@ -5,7 +5,8 @@ from fastapi import APIRouter, HTTPException, Depends, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from backend.app.core.auth import get_current_user
+from backend.app.core.auth import ROLE_ADMIN, get_current_user, require_roles
+from backend.app.services.audit_service import record_audit_event
 from backend.app.schemas.threat_intel import (
     ThreatIntelligenceResponse,
     EPSSDetails,
@@ -223,6 +224,36 @@ def get_threat_intelligence_overview(
         "records": records,
         "org_kev_findings_count": int(org_kev_count),
         "total_cached_intel_records": int(epss_total),
+    }
+
+
+@router.post("/threat-intelligence/kev/sync")
+def sync_kev_catalog_endpoint(
+    current_user: UserRecord = Depends(require_roles(ROLE_ADMIN)),
+    db: Session = Depends(get_db),
+    kev_client: KEVClient = Depends(get_kev_client),
+):
+    """Triggers an on-demand CISA KEV catalog synchronization (ADMIN only) and returns updated summary."""
+    synced = kev_client.sync_catalog(force=True)
+    summary = kev_client.get_summary()
+    record_audit_event(
+        db=db,
+        org_id=current_user.org_id,
+        user_id=current_user.id,
+        action="KEV_CATALOG_SYNC",
+        resource_type="threat_intelligence",
+        resource_id="cisa_kev",
+        metadata={
+            "synced": bool(synced),
+            "sync_status": summary.get("sync_status"),
+            "catalog_released_at": summary.get("catalog_released_at"),
+            "last_synced_at": summary.get("last_synced_at"),
+            "last_sync_error": summary.get("last_sync_error"),
+        },
+    )
+    return {
+        "synced": bool(synced),
+        "kev_summary": summary,
     }
 
 

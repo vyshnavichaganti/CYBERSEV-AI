@@ -14,8 +14,10 @@ import {
 } from '@/lib/api';
 import { AssetRecord, SBOMComponent, SBOMDocument } from '@/types/api';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 export default function SbomPage() {
+  const { authStatus } = useAuth();
   const [docs, setDocs] = useState<SBOMDocument[]>([]);
   const [assets, setAssets] = useState<AssetRecord[]>([]);
   const [selectedAssetId, setSelectedAssetId] = useState('');
@@ -73,6 +75,7 @@ export default function SbomPage() {
   }, [selectedSbom, matchStatusFilter, compSearch]);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     let active = true;
     Promise.resolve().then(() => {
       if (active) void loadDocs();
@@ -80,9 +83,10 @@ export default function SbomPage() {
     return () => {
       active = false;
     };
-  }, [loadDocs]);
+  }, [authStatus, loadDocs]);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     let active = true;
     Promise.resolve().then(() => {
       if (active) void loadComponents();
@@ -90,7 +94,7 @@ export default function SbomPage() {
     return () => {
       active = false;
     };
-  }, [loadComponents]);
+  }, [authStatus, loadComponents]);
 
   async function handleUpload(e: React.FormEvent) {
     e.preventDefault();

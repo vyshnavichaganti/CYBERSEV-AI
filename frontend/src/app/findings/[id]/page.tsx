@@ -21,6 +21,7 @@ import {
 } from '@/lib/api';
 import { AssetRecord, FindingDetail } from '@/types/api';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
+import { useAuth } from '@/components/auth/AuthProvider';
 import {
   getRiskBandColor,
   getSeverityBadgeBg,
@@ -28,6 +29,7 @@ import {
 } from '@/lib/utils';
 
 export default function FindingDetailPage() {
+  const { authStatus } = useAuth();
   const params = useParams<{ id: string }>();
   const findingId = decodeURIComponent(params.id);
 
@@ -60,6 +62,7 @@ export default function FindingDetailPage() {
   }, [findingId]);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     let active = true;
     Promise.resolve().then(() => {
       if (active) void loadDetail();
@@ -67,7 +70,7 @@ export default function FindingDetailPage() {
     return () => {
       active = false;
     };
-  }, [loadDetail]);
+  }, [authStatus, loadDetail]);
 
   async function handleAssignAsset() {
     setSavingAsset(true);

@@ -1,12 +1,14 @@
 # Git Ignore for CYBERSEV-AI
 
 # Runtime Databases, Backups & Uploaded Artifacts (NEVER COMMIT)
-data/*.db
-data/*.db.*
-data/*.db-*
-data/*.sqlite*
+*.db
+*.db.*
+*.db-*
+*.sqlite*
 *.db-shm
 *.db-wal
+*.bak
+data/backups/
 data/uploads/*
 !data/uploads/.gitkeep
 
@@ -30,6 +32,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 .venv/
+.venv-*/
 env/
 venv/
 .pytest_cache/
@@ -41,14 +44,14 @@ coverage.xml
 .vscode/
 .idea/
 .sf/
+logs/
 *.log
+*.tmp
+*.temp
 
 # Environment variables, certificates & secrets
-.env
-.env.local
-.env.*.local
-.env.production
-*.env
+.env*
+!.env.example
 deploy/certs/
 
 # Frontend build artifacts & dependencies

@@ -17,8 +17,10 @@ import { ApiError, fetchQueue, compareQueueItems } from '@/lib/api';
 import { QueueItem, QueueResponse, PairwiseComparisonResponse } from '@/types/api';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
 import { getSeverityBadgeBg, getRiskBandColor } from '@/lib/utils';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 export default function PrioritizationQueuePage() {
+  const { authStatus } = useAuth();
   const [queueData, setQueueData] = useState<QueueResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ msg: string; status?: number } | null>(null);
@@ -37,6 +39,7 @@ export default function PrioritizationQueuePage() {
   const [comparing, setComparing] = useState(false);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     let active = true;
     const run = async () => {
       try {
@@ -63,7 +66,7 @@ export default function PrioritizationQueuePage() {
     return () => {
       active = false;
     };
-  }, [policy, urgencyFilter, envFilter, kevOnly]);
+  }, [authStatus, policy, urgencyFilter, envFilter, kevOnly]);
 
   async function handleCompare() {
     if (!selectedItem || !compareTargetId) return;

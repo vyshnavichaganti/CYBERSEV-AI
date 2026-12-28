@@ -16,14 +16,13 @@ import {
 } from 'lucide-react';
 import {
   ApiError,
-  fetchCurrentUser,
   fetchFindings,
   fetchSlaOverview,
-  getAuthToken,
 } from '@/lib/api';
-import { FindingRecord, SLAOverview, UserProfile } from '@/types/api';
+import { FindingRecord, SLAOverview } from '@/types/api';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
 import { getRiskBandColor, getSeverityBadgeBg, getSsvcPriorityColor } from '@/lib/utils';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 const LIFECYCLE_STATUSES = [
   'DISCOVERED',
@@ -53,9 +52,9 @@ function formatRemaining(seconds?: number | null, paused?: boolean, breached?: b
 }
 
 function RemediationDeskContent() {
+  const { user } = useAuth();
   const [items, setItems] = useState<FindingRecord[]>([]);
   const [slaOverview, setSlaOverview] = useState<SLAOverview | null>(null);
-  const [user, setUser] = useState<UserProfile | null>(null);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const pageSize = 25;
@@ -74,17 +73,12 @@ function RemediationDeskContent() {
     setLoading(true);
     setError(null);
     try {
-      let currentUser: UserProfile | null = user;
-      if (!currentUser && getAuthToken()) {
-        currentUser = await fetchCurrentUser();
-        setUser(currentUser);
-      }
       const [findingsRes, overviewRes] = await Promise.all([
         fetchFindings({
           search: search.trim() || undefined,
           status: statusFilter || undefined,
           priority: priorityFilter || undefined,
-          assigned_to_user_id: assignedToMeOnly && currentUser ? currentUser.id : undefined,
+          assigned_to_user_id: assignedToMeOnly && user ? user.id : undefined,
           overdue_only: overdueOnly ? true : undefined,
           sort_by: sortBy,
           page,

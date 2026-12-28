@@ -507,6 +507,9 @@ class TestFM17ProxyUploadSecurity(unittest.TestCase):
         self.assertNotIn("$proxy_add_x_forwarded_for", nginx_cfg)
         self.assertIn("proxy_set_header X-Forwarded-For $remote_addr;", nginx_cfg)
         self.assertIn("server_tokens off;", nginx_cfg)
+        self.assertIn("limit_req_status 429;", nginx_cfg)
+        self.assertIn("location ~ ^/api/v1/auth/(login|register)$", nginx_cfg)
+        self.assertNotIn("location /api/v1/auth/", nginx_cfg)
         self.assertIn("client_max_body_size 12m;", nginx_cfg)
         self.assertIn("client_max_body_size 2m;", nginx_cfg)
 

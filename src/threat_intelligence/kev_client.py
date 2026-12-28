@@ -15,6 +15,16 @@ DEFAULT_KEV_CATALOG_URL = (
 CATALOG_PATH = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "data", "raw", "cisa_kev.json")
 )
+
+
+def resolve_kev_cache_path(explicit_path: Optional[str] = None) -> str:
+    """Resolves CISA KEV catalog cache path, honoring `KEV_CACHE_PATH` when not overridden."""
+    if explicit_path is not None and str(explicit_path).strip():
+        return os.path.abspath(explicit_path)
+    env_path = os.getenv("KEV_CACHE_PATH", "").strip()
+    if env_path:
+        return os.path.abspath(env_path)
+    return CATALOG_PATH
 CLOCK_SKEW_TOLERANCE_SECONDS = 300.0
 _DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -86,14 +96,14 @@ class KEVClient:
     def __init__(
         self,
         catalog_url: Optional[str] = None,
-        catalog_path: str = CATALOG_PATH,
+        catalog_path: Optional[str] = None,
         auto_sync: bool = False,
         max_age_days: float = 7.0,
         max_retries: int = 2,
         backoff_base_seconds: float = 0.5,
     ):
         self.catalog_url = catalog_url or os.getenv("CISA_KEV_CATALOG_URL", DEFAULT_KEV_CATALOG_URL)
-        self.catalog_path = os.path.abspath(catalog_path)
+        self.catalog_path = resolve_kev_cache_path(catalog_path)
         self.sync_meta_path = f"{self.catalog_path}.sync_meta.json"
         self.max_age_seconds = max_age_days * 86400.0
         self.max_retries = max_retries
