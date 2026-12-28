@@ -74,6 +74,39 @@ def _env_bool(name: str, default: bool) -> bool:
     return val.strip().lower() in ("1", "true", "yes", "on")
 
 
+PRODUCTION_VERCEL_ORIGIN = "https://cybersev-ai.vercel.app"
+_DEFAULT_LOCAL_ORIGINS = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://[::1]:3000",
+]
+
+
+def _resolve_allowed_origins(raw_origins: str | None = None) -> List[str]:
+    """Resolves allowed CORS origins, preserving local defaults and explicit Vercel production origin."""
+    text = (
+        raw_origins
+        if raw_origins is not None
+        else os.getenv("CORS_ALLOWED_ORIGINS", os.getenv("ALLOWED_ORIGINS", ""))
+    )
+    origins: List[str] = []
+    if text and text.strip():
+        for raw_entry in text.split(","):
+            cleaned = raw_entry.strip()
+            if not cleaned:
+                continue
+            if cleaned != "*":
+                cleaned = cleaned.rstrip("/")
+            if cleaned not in origins:
+                origins.append(cleaned)
+    else:
+        origins.extend(_DEFAULT_LOCAL_ORIGINS)
+
+    if "*" not in origins and PRODUCTION_VERCEL_ORIGIN not in origins:
+        origins.append(PRODUCTION_VERCEL_ORIGIN)
+    return origins
+
+
 def _parse_trusted_proxy_cidrs(raw: str | None = None) -> List[str]:
     text = raw if raw is not None else os.getenv("TRUSTED_PROXY_CIDRS", "127.0.0.1/32,::1/128")
     return [c.strip() for c in text.split(",") if c.strip()]
@@ -168,20 +201,10 @@ class Settings(BaseModel):
         (os.getenv("ENVIRONMENT", "development").strip().lower() != "production"),
     )
 
-    ALLOWED_ORIGINS: List[str] = [
-        origin.strip() for origin in os.getenv(
-            "CORS_ALLOWED_ORIGINS",
-            os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000,http://[::1]:3000")
-        ).split(",") if origin.strip()
-    ]
+    ALLOWED_ORIGINS: List[str] = _resolve_allowed_origins()
     ALLOWED_HOSTS: List[str] = _resolve_allowed_hosts(
         os.getenv("ENVIRONMENT", "development").strip().lower() or "development",
-        [
-            origin.strip() for origin in os.getenv(
-                "CORS_ALLOWED_ORIGINS",
-                os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000,http://[::1]:3000")
-            ).split(",") if origin.strip()
-        ],
+        _resolve_allowed_origins(),
     )
 
     JWT_SECRET_KEY: str = os.getenv("JWT_SECRET_KEY", "") or _EPHEMERAL_DEV_SECRET
@@ -233,14 +256,7 @@ class Settings(BaseModel):
             if raw_jwt.strip()
             else _EPHEMERAL_DEV_AUDIT_KEY
         )
-        resolved_origins = [
-            o.strip()
-            for o in os.getenv(
-                "CORS_ALLOWED_ORIGINS",
-                os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000,http://[::1]:3000"),
-            ).split(",")
-            if o.strip()
-        ]
+        resolved_origins = _resolve_allowed_origins()
         return cls(
             ENVIRONMENT=env_name,
             LOG_LEVEL=os.getenv("LOG_LEVEL", "INFO").strip().upper() or "INFO",

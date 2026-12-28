@@ -74,7 +74,7 @@ services:
         fromDatabase:
           name: cybersev-postgres
           property: connectionString
-      # Set explicitly to https://<cybersev-frontend-hostname>.onrender.com (no wildcards)
+      # Set explicitly to https://cybersev-ai.vercel.app (or comma-separated frontend origins, no wildcards)
       - key: CORS_ALLOWED_ORIGINS
         sync: false
       # Set explicitly to <cybersev-backend-hostname>.onrender.com,localhost,127.0.0.1

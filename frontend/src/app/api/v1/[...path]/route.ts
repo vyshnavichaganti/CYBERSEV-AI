@@ -9,7 +9,7 @@ function resolveBackendBaseUrl(): string {
     configured && configured.trim() && configured.trim().toLowerCase() !== 'none'
       ? configured.trim()
       : 'http://127.0.0.1:8000';
-  return base.replace(/\/$/, '');
+  return base.replace(/\/+$/, '').replace(/\/api\/v1$/i, '');
 }
 
 const HOP_BY_HOP_REQUEST_HEADERS = new Set([

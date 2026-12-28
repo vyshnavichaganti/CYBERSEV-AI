@@ -79,14 +79,21 @@ export function getApiBaseUrl(): string {
   const configured =
     process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL;
   if (configured && configured.trim()) {
-    return configured.trim().replace(/\/$/, '');
+    const normalized = configured.trim().replace(/\/+$/, '');
+    if (/^https?:\/\//i.test(normalized) && !/\/api\/v1$/i.test(normalized)) {
+      return `${normalized}/api/v1`;
+    }
+    return normalized;
   }
   if (typeof window !== 'undefined') {
     return '/api/v1';
   }
   const internalUrl = process.env.BACKEND_INTERNAL_URL;
   if (internalUrl && internalUrl.trim() && internalUrl.trim().toLowerCase() !== 'none') {
-    return `${internalUrl.trim().replace(/\/$/, '')}/api/v1`;
+    const normalizedInternal = internalUrl.trim().replace(/\/+$/, '');
+    return /\/api\/v1$/i.test(normalizedInternal)
+      ? normalizedInternal
+      : `${normalizedInternal}/api/v1`;
   }
   return 'http://127.0.0.1:8000/api/v1';
 }
@@ -374,12 +381,12 @@ export async function fetchHealth(): Promise<HealthResponse> {
     '/health',
     { cache: 'no-store' },
     'Health API failed',
-    8000
+    DEFAULT_TIMEOUT_MS
   );
 }
 
 export async function fetchReadiness(): Promise<ReadinessResponse> {
-  const res = await executeFetch('/ready', { cache: 'no-store' }, 8000);
+  const res = await executeFetch('/ready', { cache: 'no-store' }, DEFAULT_TIMEOUT_MS);
   const ct = res.headers.get('content-type') || '';
   if (ct.includes('application/json')) {
     const body = (await res.json()) as ReadinessResponse;
@@ -396,7 +403,7 @@ export async function fetchJsonMetrics(): Promise<JsonMetricsResponse> {
     '/metrics/json',
     { cache: 'no-store' },
     'Metrics API failed',
-    8000
+    DEFAULT_TIMEOUT_MS
   );
 }
 
