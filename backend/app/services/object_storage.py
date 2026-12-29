@@ -7,7 +7,7 @@ import shutil
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 from fastapi import HTTPException
@@ -28,30 +28,85 @@ class StorageError(Exception):
 
     status_code: int = 502
 
-    def __init__(self, message: str, *, status_code: int = 502):
+    def __init__(self, message: str, *, status_code: int = 502, error_code: Optional[str] = None):
         super().__init__(message)
         self.status_code = status_code
+        self.error_code = error_code
 
 
 class StorageObjectNotFoundError(StorageError):
     """Raised when an expected artifact object does not exist or fails tenant ownership check."""
 
-    def __init__(self, message: str = "Artifact not found in storage."):
-        super().__init__(message, status_code=404)
+    def __init__(self, message: str = "Artifact not found in storage.", *, error_code: Optional[str] = None):
+        super().__init__(message, status_code=404, error_code=error_code)
 
 
 class StorageConflictError(StorageError):
     """Raised when attempting an exclusive write to an existing object key."""
 
-    def __init__(self, message: str = "Target upload identifier already exists."):
-        super().__init__(message, status_code=409)
+    def __init__(self, message: str = "Target upload identifier already exists.", *, error_code: Optional[str] = None):
+        super().__init__(message, status_code=409, error_code=error_code)
 
 
 class StorageConfigurationError(StorageError):
     """Raised when Supabase Storage is selected without valid backend configuration."""
 
-    def __init__(self, message: str = "Object storage is misconfigured."):
-        super().__init__(message, status_code=503)
+    def __init__(self, message: str = "Object storage is misconfigured.", *, error_code: Optional[str] = None):
+        super().__init__(message, status_code=503, error_code=error_code)
+
+
+def normalize_supabase_url(raw_url: Optional[str]) -> str:
+    """Normalizes and validates a Supabase Project API URL without leaking secrets."""
+    text = (raw_url or "").strip()
+    if len(text) >= 2 and ((text[0] == text[-1] == '"') or (text[0] == text[-1] == "'")):
+        text = text[1:-1].strip()
+    text = text.rstrip("/")
+    if not text:
+        return ""
+    if not (text.startswith("https://") or text.startswith("http://")):
+        raise StorageConfigurationError(
+            "Invalid SUPABASE_URL format: expected https://<project-ref>.supabase.co.",
+            error_code="InvalidSupabaseURLScheme",
+        )
+    try:
+        parsed = urlsplit(text)
+        _ = parsed.port
+    except ValueError as exc:
+        raise StorageConfigurationError(
+            "Invalid SUPABASE_URL authority or port.",
+            error_code="InvalidSupabaseURL",
+        ) from exc
+
+    host = (parsed.hostname or "").strip().lower()
+    if not host or any(ch.isspace() for ch in text) or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise StorageConfigurationError(
+            "Invalid SUPABASE_URL: must be a bare project base URL without credentials, spaces, or query parameters.",
+            error_code="InvalidSupabaseURL",
+        )
+    if host in ("supabase.com", "www.supabase.com", "app.supabase.com") or "/dashboard" in parsed.path.lower():
+        raise StorageConfigurationError(
+            "SUPABASE_URL points to the Supabase Dashboard instead of the Project API URL (https://<project-ref>.supabase.co).",
+            error_code="DashboardURLProvided",
+        )
+    if host.startswith("db.") and host.endswith(".supabase.co"):
+        raise StorageConfigurationError(
+            "SUPABASE_URL points to the database host (db.<ref>.supabase.co) instead of the Project API URL (https://<project-ref>.supabase.co).",
+            error_code="DatabaseHostProvided",
+        )
+
+    path_clean = parsed.path.rstrip("/")
+    if host.endswith(".supabase.co"):
+        for suffix in ("/storage/v1/s3", "/storage/v1", "/rest/v1"):
+            if path_clean.lower() == suffix:
+                path_clean = ""
+                break
+        if host.endswith(".storage.supabase.co"):
+            # S3 storage host `<ref>.storage.supabase.co` -> Project REST API host `<ref>.supabase.co`
+            netloc_host = host[: -len(".storage.supabase.co")] + ".supabase.co"
+            netloc = f"{netloc_host}:{parsed.port}" if parsed.port else netloc_host
+            return f"{parsed.scheme.lower()}://{netloc}{path_clean}"
+
+    return f"{parsed.scheme.lower()}://{parsed.netloc}{path_clean}"
 
 
 def is_supabase_storage_uri(stored_ref: Optional[str]) -> bool:
@@ -175,20 +230,17 @@ class ObjectStorageService:
         cfg = self._resolve_config()
         if not cfg["supabase_url"] or not cfg["service_role_key"]:
             raise StorageConfigurationError(
-                "Supabase Storage is not configured in backend environment variables."
+                "Supabase Storage is not configured in backend environment variables.",
+                error_code="MissingSupabaseConfig",
             )
-        if not (
-            cfg["supabase_url"].startswith("https://")
-            or cfg["supabase_url"].startswith("http://")
-        ):
-            raise StorageConfigurationError("Invalid SUPABASE_URL format.")
+        cfg["supabase_url"] = normalize_supabase_url(cfg["supabase_url"])
         cfg["bucket"] = validate_bucket_name(cfg["bucket"])
         return cfg
 
     def _get_client(self, timeout: float) -> httpx.Client:
         with self._lock:
             if self._http_client is None or self._http_client.is_closed:
-                self._http_client = httpx.Client(timeout=timeout)
+                self._http_client = httpx.Client(timeout=timeout, follow_redirects=False)
             return self._http_client
 
     def close(self) -> None:
@@ -235,8 +287,23 @@ class ObjectStorageService:
                     time.sleep(min(self._backoff_base_seconds * (2 ** attempt), 2.0))
                     continue
                 return resp
+            except httpx.InvalidURL as exc:
+                logger.error("Supabase Storage %s %s rejected invalid URL configuration.", method, path)
+                raise StorageConfigurationError(
+                    "Supabase Storage URL is invalid.",
+                    error_code="InvalidURL",
+                ) from exc
             except httpx.HTTPError as exc:
                 last_exc_name = type(exc).__name__
+                # Reset persistent client on transport failures only when using a live transport
+                with self._lock:
+                    if self._http_client is not None and type(getattr(self._http_client, "_transport", None)) is httpx.HTTPTransport:
+                        try:
+                            self._http_client.close()
+                        except Exception:
+                            pass
+                        self._http_client = None
+                client = self._get_client(cfg["timeout"])
                 if attempt < self._max_retries:
                     time.sleep(min(self._backoff_base_seconds * (2 ** attempt), 2.0))
                     continue
@@ -244,11 +311,13 @@ class ObjectStorageService:
                 raise StorageError(
                     f"Supabase Storage communication failed ({last_exc_name}).",
                     status_code=503,
+                    error_code=last_exc_name,
                 ) from exc
 
         raise StorageError(
             f"Supabase Storage communication failed ({last_exc_name}).",
             status_code=503,
+            error_code=last_exc_name,
         )
 
     @staticmethod
@@ -528,8 +597,12 @@ class ObjectStorageService:
         """Checks active storage accessibility without exposing URLs or service-role keys."""
         try:
             mode = self.active_backend()
-        except StorageConfigurationError:
-            return {"backend": "supabase", "accessible": False}
+        except StorageConfigurationError as exc:
+            return {
+                "backend": "supabase",
+                "accessible": False,
+                "error": exc.error_code or type(exc).__name__,
+            }
 
         if mode == "supabase":
             try:
@@ -564,7 +637,7 @@ class ObjectStorageService:
                 return {
                     "backend": "supabase",
                     "accessible": False,
-                    "error": type(exc).__name__,
+                    "error": exc.error_code or type(exc).__name__,
                 }
 
         from backend.app.services import upload_security

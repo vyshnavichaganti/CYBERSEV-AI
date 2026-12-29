@@ -21,6 +21,7 @@ from backend.app.services.object_storage import (
     StorageError,
     StorageObjectNotFoundError,
     build_object_key,
+    normalize_supabase_url,
     object_storage,
     parse_supabase_storage_uri,
 )
@@ -526,3 +527,65 @@ def test_object_key_and_bucket_guards():
             object_storage.active_backend()
     with pytest.raises(ValueError):
         build_object_key("org-abc", "reports", "a" * 500 + ".pdf")
+
+
+def test_supabase_url_normalization_and_health_error_diagnostics():
+    """Verifies safe URL normalization and non-secret transport error surfacing in readiness."""
+    # Accepts valid URLs, trims quotes/slashes, strips /storage/v1 or /rest/v1, maps S3 host -> REST host
+    assert normalize_supabase_url(' "https://proj123.supabase.co/" ') == "https://proj123.supabase.co"
+    assert normalize_supabase_url("https://proj123.supabase.co/storage/v1") == "https://proj123.supabase.co"
+    assert normalize_supabase_url("https://proj123.supabase.co/storage/v1/s3") == "https://proj123.supabase.co"
+    assert normalize_supabase_url("https://proj123.storage.supabase.co/storage/v1/s3") == "https://proj123.supabase.co"
+
+    # Rejects dashboard URL and direct database host explicitly
+    with pytest.raises(StorageConfigurationError) as dash_exc:
+        normalize_supabase_url("https://supabase.com/dashboard/project/proj123")
+    assert dash_exc.value.error_code == "DashboardURLProvided"
+
+    with pytest.raises(StorageConfigurationError) as db_exc:
+        normalize_supabase_url("https://db.proj123.supabase.co")
+    assert db_exc.value.error_code == "DatabaseHostProvided"
+
+    # Readiness surfaces exact transport exception class cleanly without exposing URL/key
+    fake = _FakeSupabaseStorageTransport(expected_key="sb-diag-placeholder-key-001", bucket="cybersev-artifacts")
+    iso_db = IsolatedTestDatabase(seed_demo_data=True)
+    orig_client = object_storage._http_client
+    try:
+        object_storage.close()
+        object_storage._http_client = httpx.Client(transport=httpx.MockTransport(fake.handler))
+        client = TestClient(app)
+        base_env = {
+            "STORAGE_BACKEND": "supabase",
+            "SUPABASE_URL": "https://proj123.supabase.co",
+            "SUPABASE_SERVICE_ROLE_KEY": "sb-diag-placeholder-key-001",
+            "SUPABASE_STORAGE_BUCKET": "cybersev-artifacts",
+        }
+        with patch.dict(os.environ, base_env, clear=False):
+            for _ in range(3):
+                fake.queue_failure("GET", httpx.ConnectError("Name or service not known"))
+            r_conn = client.get("/api/v1/ready")
+            assert r_conn.status_code == 503
+            assert r_conn.json()["readiness_checks"]["storage_accessible"] is False
+            assert r_conn.json()["details"]["storage"]["error"] == "ConnectError"
+            assert "sb-diag-placeholder-key-001" not in r_conn.text
+            assert "proj123.supabase.co" not in r_conn.text
+
+            for _ in range(3):
+                fake.queue_failure("GET", httpx.ConnectTimeout("timed out"))
+            r_to = client.get("/api/v1/ready")
+            assert r_to.status_code == 503
+            assert r_to.json()["details"]["storage"]["error"] == "ConnectTimeout"
+
+        with patch.dict(
+            os.environ,
+            {**base_env, "SUPABASE_URL": "https://supabase.com/dashboard/project/proj123"},
+            clear=False,
+        ):
+            r_dash = client.get("/api/v1/ready")
+            assert r_dash.status_code == 503
+            assert r_dash.json()["readiness_checks"]["storage_accessible"] is False
+            assert r_dash.json()["details"]["storage"]["error"] == "DashboardURLProvided"
+    finally:
+        object_storage.close()
+        object_storage._http_client = orig_client
+        iso_db.close()
