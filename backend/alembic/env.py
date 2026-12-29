@@ -6,7 +6,12 @@ from alembic import context
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
-from backend.app.db.session import DATABASE_URL, Base, normalize_database_url
+from backend.app.db.session import (
+    DATABASE_URL,
+    Base,
+    build_postgres_connect_args,
+    normalize_database_url,
+)
 import backend.app.db.models  # noqa: F401 - register all ORM metadata
 
 config = context.config
@@ -59,10 +64,12 @@ def _ensure_postgres_alembic_version_width(connection) -> None:
 
 
 def run_migrations_online() -> None:
-    connectable = create_engine(
-        _resolved_url,
-        poolclass=pool.NullPool,
-    )
+    engine_kwargs = {"poolclass": pool.NullPool}
+    if not _resolved_url.startswith("sqlite"):
+        connect_args = build_postgres_connect_args(_resolved_url)
+        if connect_args:
+            engine_kwargs["connect_args"] = connect_args
+    connectable = create_engine(_resolved_url, **engine_kwargs)
     with connectable.connect() as connection:
         _ensure_postgres_alembic_version_width(connection)
         context.configure(

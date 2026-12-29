@@ -24,6 +24,9 @@ SENSITIVE_KEYS = {
     "api_key",
     "nvd_api_key",
     "audit_hmac_key",
+    "service_role",
+    "supabase_service_role_key",
+    "supabase_key",
     "authorization",
     "cookie",
 }

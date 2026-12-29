@@ -20,6 +20,11 @@ from backend.app.schemas.reporting import (
 )
 from backend.app.services import analytics_service
 from backend.app.services.audit_service import record_audit_event
+from backend.app.services.object_storage import (
+    StorageError,
+    StorageObjectNotFoundError,
+    object_storage,
+)
 from backend.app.services.reporting_service import (
     ALLOWED_EXPORT_FORMATS,
     ALLOWED_FREQUENCIES,
@@ -340,11 +345,12 @@ async def download_generated_report(
         raise HTTPException(status_code=404, detail=f"Report '{report_id}' not found.")
     if rec.report_type == "AUDIT_COMPLIANCE_ACTIVITY" and current_user.role != ROLE_ADMIN:
         raise HTTPException(status_code=403, detail="Only ADMIN users may download Audit & Compliance reports.")
-    if not rec.stored_path or not os.path.exists(rec.stored_path):
+    try:
+        data = object_storage.get_bytes(rec.stored_path, expected_org_id=current_user.org_id)
+    except StorageObjectNotFoundError:
         raise HTTPException(status_code=404, detail="Generated report artifact is missing from storage.")
-
-    with open(rec.stored_path, "rb") as f:
-        data = f.read()
+    except StorageError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
 
     media_types = {
         "PDF": "application/pdf",
@@ -368,3 +374,38 @@ async def download_generated_report(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.delete("/reports/{report_id}", status_code=status.HTTP_200_OK)
+async def delete_generated_report(
+    report_id: str,
+    db: Session = Depends(get_db),
+    current_user: UserRecord = Depends(require_roles(ROLE_ADMIN)),
+):
+    """Deletes an organization-owned generated report artifact and its metadata record (ADMIN only)."""
+    rec = (
+        db.query(GeneratedReportRecord)
+        .filter(GeneratedReportRecord.id == report_id, GeneratedReportRecord.org_id == current_user.org_id)
+        .first()
+    )
+    if not rec:
+        raise HTTPException(status_code=404, detail=f"Report '{report_id}' not found.")
+
+    try:
+        if rec.stored_path:
+            object_storage.delete_object(rec.stored_path, expected_org_id=current_user.org_id)
+    except StorageError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+    db.delete(rec)
+    db.commit()
+    record_audit_event(
+        db=db,
+        org_id=current_user.org_id,
+        user_id=current_user.id,
+        action="REPORT_DELETED",
+        resource_type="generated_report",
+        resource_id=report_id,
+        metadata={"deleted": True},
+    )
+    return {"deleted": True, "id": report_id}

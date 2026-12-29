@@ -231,6 +231,16 @@ class Settings(BaseModel):
     DB_POOL_RECYCLE_SECONDS: int = int(os.getenv("DB_POOL_RECYCLE_SECONDS", "1800"))
     DB_POOL_TIMEOUT_SECONDS: int = int(os.getenv("DB_POOL_TIMEOUT_SECONDS", "30"))
 
+    STORAGE_BACKEND: str = os.getenv("STORAGE_BACKEND", "auto").strip().lower() or "auto"
+    SUPABASE_URL: str = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+    SUPABASE_SERVICE_ROLE_KEY: str = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    SUPABASE_STORAGE_BUCKET: str = (
+        os.getenv("SUPABASE_STORAGE_BUCKET", "cybersev-artifacts").strip() or "cybersev-artifacts"
+    )
+    SUPABASE_STORAGE_TIMEOUT_SECONDS: float = float(
+        os.getenv("SUPABASE_STORAGE_TIMEOUT_SECONDS", "15.0")
+    )
+
     NVD_API_URL: str = os.getenv("NVD_API_URL", "https://services.nvd.nist.gov/rest/json/cves/2.0")
     NVD_API_KEY: str = os.getenv("NVD_API_KEY", "")
     EPSS_FEED_URL: str = os.getenv("EPSS_FEED_URL", "https://api.first.org/data/v1/epss")
@@ -291,6 +301,16 @@ class Settings(BaseModel):
             AUDIT_HMAC_PREVIOUS_KEYS=_parse_previous_audit_keys(
                 os.getenv("AUDIT_HMAC_PREVIOUS_KEYS", "")
             ),
+            STORAGE_BACKEND=os.getenv("STORAGE_BACKEND", "auto").strip().lower() or "auto",
+            SUPABASE_URL=os.getenv("SUPABASE_URL", "").strip().rstrip("/"),
+            SUPABASE_SERVICE_ROLE_KEY=os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip(),
+            SUPABASE_STORAGE_BUCKET=(
+                os.getenv("SUPABASE_STORAGE_BUCKET", "cybersev-artifacts").strip()
+                or "cybersev-artifacts"
+            ),
+            SUPABASE_STORAGE_TIMEOUT_SECONDS=float(
+                os.getenv("SUPABASE_STORAGE_TIMEOUT_SECONDS", "15.0")
+            ),
         )
 
     def get_audit_keyring(self) -> Dict[str, str]:
@@ -322,6 +342,23 @@ class Settings(BaseModel):
             raise ValueError("CORS ALLOWED_ORIGINS list cannot be empty.")
         if not self.ALLOWED_HOSTS:
             raise ValueError("ALLOWED_HOSTS list cannot be empty.")
+        if self.STORAGE_BACKEND not in ("auto", "local", "supabase"):
+            raise ValueError(
+                f"Invalid STORAGE_BACKEND '{self.STORAGE_BACKEND}'. Expected auto, local, or supabase."
+            )
+        if self.SUPABASE_STORAGE_TIMEOUT_SECONDS <= 0:
+            raise ValueError("SUPABASE_STORAGE_TIMEOUT_SECONDS must be > 0.")
+        if self.SUPABASE_URL and not (
+            self.SUPABASE_URL.startswith("https://") or self.SUPABASE_URL.startswith("http://")
+        ):
+            raise ValueError("Invalid SUPABASE_URL: expected https:// or http:// URL.")
+        if self.STORAGE_BACKEND == "supabase":
+            if not self.SUPABASE_URL or not self.SUPABASE_SERVICE_ROLE_KEY:
+                raise ValueError(
+                    "STORAGE_BACKEND=supabase requires both SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY."
+                )
+            if self.SUPABASE_SERVICE_ROLE_KEY.strip().lower() in _KNOWN_WEAK_SECRETS:
+                raise ValueError("Refusing placeholder/weak SUPABASE_SERVICE_ROLE_KEY.")
         parse_trusted_proxy_networks(self.TRUSTED_PROXY_CIDRS)
         if not os.path.exists(self.MODEL_PATH):
             raise FileNotFoundError(f"Critical Model Artifact Missing at: {self.MODEL_PATH}")

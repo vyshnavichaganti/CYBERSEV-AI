@@ -113,12 +113,19 @@ def _build_queue_from_db(
             except Exception:
                 cwe_first = None
         eff_sev = f.cvss_severity or f.ml_predicted_severity or f.scanner_severity or "MEDIUM"
+        sev_source = (
+            "CVSS"
+            if f.cvss_severity
+            else ("ML" if f.ml_predicted_severity else ("SCANNER" if f.scanner_severity else "DEFAULT"))
+        )
         candidates.append(
             {
                 "id": f.id,
                 "cve_id": adv_id,
                 "description": f.description or f.title or f"Normalized finding for {f.package_name}",
                 "predicted_severity": eff_sev.upper() if eff_sev.upper() in ("LOW", "MEDIUM", "HIGH", "CRITICAL") else "MEDIUM",
+                "severity_source": sev_source,
+                "ml_predicted_severity": f.ml_predicted_severity.upper() if f.ml_predicted_severity else None,
                 "cvss_score": f.cvss_score,
                 "epss_score": f.epss_score,
                 "is_kev": bool(f.is_kev),
@@ -157,6 +164,8 @@ def _build_queue_from_db(
         cwe_id = vuln.cwe_id
 
         effective_sev = vuln.authoritative_cvss_severity
+        sev_source = "CVSS" if effective_sev else "ML"
+        ml_sev_val = None
         if not effective_sev and vuln.description:
             try:
                 ml_out = get_inference_pipeline().predict_advisory(
@@ -168,8 +177,10 @@ def _build_queue_from_db(
                     asset_context=asset_ctx,
                 )
                 effective_sev = ml_out["ml_severity_prediction"]["predicted_severity"]
+                ml_sev_val = effective_sev
             except Exception:
                 effective_sev = None
+                sev_source = "DEFAULT"
 
         candidates.append(
             {
@@ -177,6 +188,8 @@ def _build_queue_from_db(
                 "cve_id": vuln.cve_id,
                 "description": vuln.description,
                 "predicted_severity": effective_sev or "MEDIUM",
+                "severity_source": sev_source,
+                "ml_predicted_severity": ml_sev_val,
                 "cvss_score": vuln.cvss_score,
                 "epss_score": epss_score,
                 "is_kev": is_kev,
@@ -242,6 +255,8 @@ def get_prioritization_queue(
                 cve_id=c["cve_id"],
                 description=c["description"],
                 predicted_severity=c["predicted_severity"],
+                severity_source=c.get("severity_source"),
+                ml_predicted_severity=c.get("ml_predicted_severity"),
                 cvss_score=c.get("cvss_score"),
                 epss_score=c["epss_score"],
                 epss_available=bool(c.get("epss_available", c["epss_score"] is not None)),

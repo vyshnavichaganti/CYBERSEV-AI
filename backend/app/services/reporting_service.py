@@ -22,6 +22,7 @@ from backend.app.db.models import (
 )
 from backend.app.services import analytics_service, upload_security
 from backend.app.services.audit_service import record_audit_event
+from backend.app.services.object_storage import StorageError, object_storage
 
 REPORT_CATALOGUE: Dict[str, Dict[str, str]] = {
     "EXECUTIVE_SECURITY_POSTURE": {
@@ -364,22 +365,30 @@ def generate_organization_report(
     if fmt == "JSON":
         raw_bytes = json.dumps(payload, indent=2, default=str).encode("utf-8")
         ext = ".json"
+        content_type = "application/json"
     elif fmt == "CSV":
         raw_bytes = _render_csv_bytes(payload)
         ext = ".csv"
+        content_type = "text/csv; charset=utf-8"
     else:
         raw_bytes = _render_pdf_bytes(payload)
         ext = ".pdf"
+        content_type = "application/pdf"
 
     rpt_id = f"rpt-{uuid.uuid4().hex[:12]}"
     safe_name = upload_security.sanitize_filename(f"{rtype.lower()}_{int(time.time())}{ext}", default_ext=ext)
-    reports_dir = upload_security._resolve_org_storage_dir(org_id, subdir="reports")
-    stored_path = os.path.abspath(os.path.join(reports_dir, f"{rpt_id}_{safe_name}"))
-    if not stored_path.startswith(reports_dir):
-        raise HTTPException(status_code=400, detail="Invalid report output path.")
-
-    with open(stored_path, "wb") as f:
-        f.write(raw_bytes)
+    try:
+        stored_path = object_storage.put_bytes(
+            org_id=org_id,
+            category="reports",
+            filename=f"{rpt_id}_{safe_name}",
+            raw_bytes=raw_bytes,
+            content_type=content_type,
+            local_subdir="reports",
+            overwrite=False,
+        )
+    except StorageError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
 
     file_hash = hashlib.sha256(raw_bytes).hexdigest()
     rec = GeneratedReportRecord(
@@ -401,9 +410,17 @@ def generate_organization_report(
         status="COMPLETED",
         created_at=time.time(),
     )
-    db.add(rec)
-    db.commit()
-    db.refresh(rec)
+    try:
+        db.add(rec)
+        db.commit()
+        db.refresh(rec)
+    except Exception:
+        db.rollback()
+        try:
+            object_storage.delete_object(stored_path, expected_org_id=org_id)
+        except Exception:
+            pass
+        raise
 
     record_audit_event(
         db=db,

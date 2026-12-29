@@ -1,10 +1,16 @@
 import json
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
 from backend.app.core.auth import ROLE_ADMIN, ROLE_SECURITY_ANALYST, get_current_user, require_roles
+from backend.app.services.audit_service import record_audit_event
+from backend.app.services.object_storage import (
+    StorageError,
+    StorageObjectNotFoundError,
+    object_storage,
+)
 from backend.app.db.models import (
     FindingRecord,
     RemediationActivityRecord,
@@ -450,6 +456,58 @@ async def list_remediation_evidence(
     )
     u_map = _user_names(db, current_user.org_id)
     return [_serialize_evidence(r, u_map) for r in rows]
+
+
+@router.get("/findings/{finding_id}/evidence/{evidence_id}/download")
+async def download_remediation_evidence_attachment(
+    finding_id: str,
+    evidence_id: str,
+    db: Session = Depends(get_db),
+    current_user: UserRecord = Depends(get_current_user),
+):
+    """Downloads an immutable remediation evidence attachment scoped strictly to the caller's organization."""
+    _ensure_org_finding(db, current_user.org_id, finding_id)
+    evd = (
+        db.query(RemediationEvidenceRecord)
+        .filter(
+            RemediationEvidenceRecord.id == evidence_id,
+            RemediationEvidenceRecord.finding_id == finding_id,
+            RemediationEvidenceRecord.org_id == current_user.org_id,
+        )
+        .first()
+    )
+    if not evd:
+        raise HTTPException(status_code=404, detail=f"Evidence '{evidence_id}' not found.")
+    if not evd.attachment_stored_path:
+        raise HTTPException(status_code=404, detail="Evidence record does not have a file attachment.")
+    try:
+        data = object_storage.get_bytes(evd.attachment_stored_path, expected_org_id=current_user.org_id)
+    except StorageObjectNotFoundError:
+        raise HTTPException(status_code=404, detail="Evidence attachment is missing from storage.")
+    except StorageError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+    record_audit_event(
+        db=db,
+        org_id=current_user.org_id,
+        user_id=current_user.id,
+        action="EVIDENCE_ATTACHMENT_DOWNLOADED",
+        resource_type="remediation_evidence",
+        resource_id=evd.id,
+        metadata={
+            "finding_id": finding_id,
+            "attachment_filename": evd.attachment_filename,
+            "attachment_sha256": evd.attachment_sha256,
+        },
+    )
+    return Response(
+        content=data,
+        media_type=evd.attachment_mime or "application/octet-stream",
+        headers={
+            "Content-Disposition": f'attachment; filename="{evd.attachment_filename or "evidence.bin"}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.post("/findings/{finding_id}/verify", response_model=VerificationRecordResponse, status_code=status.HTTP_201_CREATED)

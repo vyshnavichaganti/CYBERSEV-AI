@@ -199,6 +199,8 @@ class PrioritizationEngine:
             eval_res["description"] = c.get("description", "")
             eval_res["asset"] = asset
             eval_res["cwe_id"] = c.get("cwe_id")
+            eval_res["severity_source"] = c.get("severity_source")
+            eval_res["ml_predicted_severity"] = c.get("ml_predicted_severity")
             eval_res["risk_score"] = eval_res["contextual_risk"]["risk_score"]
             eval_res["risk_band"] = eval_res["contextual_risk"]["risk_band"]
             eval_res["urgency_info"] = eval_res["urgency"]

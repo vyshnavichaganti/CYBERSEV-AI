@@ -273,6 +273,8 @@ export interface QueueItem {
   cve_id: string;
   description: string;
   predicted_severity: SeverityClass;
+  severity_source?: string | null;
+  ml_predicted_severity?: SeverityClass | null;
   cvss_score?: number | null;
   epss_score: number | null;
   epss_available?: boolean;

@@ -6,6 +6,8 @@ class QueueItem(BaseModel):
     cve_id: str
     description: str
     predicted_severity: str
+    severity_source: Optional[str] = None
+    ml_predicted_severity: Optional[str] = None
     cvss_score: Optional[float] = None
     epss_score: Optional[float] = None
     epss_available: bool = False

@@ -47,6 +47,7 @@ def _has_job_audit_event(
     return False
 from backend.app.dependencies.model import get_inference_pipeline
 from backend.app.services.audit_service import record_audit_event
+from backend.app.services.object_storage import StorageObjectNotFoundError, object_storage
 from backend.app.services.remediation_service import (
     _packages_match,
     normalize_finding_status,
@@ -861,10 +862,11 @@ def enrich_and_upsert_finding(
 
 
 def _load_payload_from_job(job: IngestionJobRecord) -> Dict[str, Any]:
-    if not job.stored_path or not os.path.exists(job.stored_path):
-        raise FileNotFoundError("Stored ingestion file is no longer available on disk.")
-    with open(job.stored_path, "r", encoding="utf-8") as f:
-        return json.load(f)
+    try:
+        raw_bytes = object_storage.get_bytes(job.stored_path, expected_org_id=job.org_id)
+    except StorageObjectNotFoundError as exc:
+        raise FileNotFoundError("Stored ingestion file is no longer available in storage.") from exc
+    return json.loads(raw_bytes.decode("utf-8"))
 
 
 def execute_scan_ingestion_job(

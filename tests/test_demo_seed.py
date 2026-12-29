@@ -15,8 +15,10 @@ from backend.app.db.models import (
     FindingRecord,
     GeneratedReportRecord,
     IngestionJobRecord,
+    NotificationRecord,
     OrganizationRecord,
     ReportScheduleRecord,
+    RiskAcceptanceRequestRecord,
     RiskEvaluationRecord,
     SBOMComponentRecord,
     SBOMDocumentRecord,
@@ -24,7 +26,8 @@ from backend.app.db.models import (
     VulnerabilityRecord,
 )
 from backend.app.db.session import Base
-from backend.app.services import analytics_service, upload_security
+from backend.app.services import analytics_service, reporting_service, upload_security
+from backend.app.services.audit_service import verify_org_audit_log_chain
 from backend.app.services.demo_seed_service import (
     DEMO_ASSETS,
     DEMO_ORG_ID,
@@ -171,7 +174,7 @@ def test_demo_seed_idempotent_and_reversible_without_touching_real_orgs(monkeypa
             assert res1["assets_created"] == len(DEMO_ASSETS)
             assert res1["scan_jobs_executed"] == 11
             assert res1["sbom_jobs_executed"] == 2
-            assert res1["remediation_actions"] == 5
+            assert res1["remediation_actions"] == 7
             assert res1["evaluations_created"] == 4
             assert res1["reports_created"] == 3
             assert res1["schedules_created"] == 1
@@ -194,7 +197,16 @@ def test_demo_seed_idempotent_and_reversible_without_touching_real_orgs(monkeypa
             # Verify remediation lifecycle states diversity
             findings = db.query(FindingRecord).filter(FindingRecord.org_id == DEMO_ORG_ID).all()
             statuses = {f.status for f in findings}
-            assert {"DISCOVERED", "ASSIGNED", "IN_PROGRESS", "VERIFICATION_PENDING", "VERIFIED", "CLOSED"}.issubset(statuses), statuses
+            assert {
+                "DISCOVERED",
+                "ASSIGNED",
+                "IN_PROGRESS",
+                "DEFERRED",
+                "ACCEPTED_RISK",
+                "VERIFICATION_PENDING",
+                "VERIFIED",
+                "CLOSED",
+            }.issubset(statuses), statuses
 
             # Verify cross-scanner deduplication on CVE-2023-25690 (PROD-WEB-01)
             f25690 = [f for f in findings if f.cve_id == "CVE-2023-25690" and f.asset_id == "PROD-WEB-01"]
@@ -207,6 +219,33 @@ def test_demo_seed_idempotent_and_reversible_without_touching_real_orgs(monkeypa
             assert kpis["total_assets"] == 8
             assert kpis["total_findings"] == 12
             assert kpis["closed_findings"] == 1
+
+            # Verify notifications, risk acceptance, audit log integrity chain, and schedule run
+            assert db.query(NotificationRecord).filter(NotificationRecord.org_id == DEMO_ORG_ID).count() >= 5
+            rsk_acc = db.query(RiskAcceptanceRequestRecord).filter(RiskAcceptanceRequestRecord.org_id == DEMO_ORG_ID).first()
+            assert rsk_acc is not None and rsk_acc.status == "APPROVED"
+
+            chain_check = verify_org_audit_log_chain(db, DEMO_ORG_ID)
+            assert chain_check["verified"] is True, chain_check
+
+            sched = db.query(ReportScheduleRecord).filter(ReportScheduleRecord.org_id == DEMO_ORG_ID).first()
+            assert sched is not None
+            sched_rpt = reporting_service.generate_organization_report(
+                db,
+                org_id=DEMO_ORG_ID,
+                actor=demo_user,
+                report_type=sched.report_type,
+                export_format=sched.export_format,
+                schedule_id=sched.id,
+            )
+            assert sched_rpt.schedule_id == sched.id
+            assert sched_rpt.file_size_bytes > 0
+            assert os.path.exists(sched_rpt.stored_path)
+
+            # Verify every stored scan & SBOM artifact carries explicit in-file [DEMO DATA] provenance
+            for job in db.query(IngestionJobRecord).filter(IngestionJobRecord.org_id == DEMO_ORG_ID).all():
+                raw_txt = open(job.stored_path, "r", encoding="utf-8").read()
+                assert "[DEMO DATA]" in raw_txt, f"Missing demo marker in {job.filename}"
 
             # Verify HMAC-SHA512 audit certificate verification passes on real persisted certificate
             cert = db.query(AuditCertificateRecord).filter(AuditCertificateRecord.org_id == DEMO_ORG_ID).first()
@@ -223,6 +262,8 @@ def test_demo_seed_idempotent_and_reversible_without_touching_real_orgs(monkeypa
             assert v_res["verified"] is True
 
             # Second seed run must be 100% idempotent
+            summary_before_res2 = get_demo_summary(db)
+            assert summary_before_res2["generated_reports"] == 4
             res2 = seed_demo_data(
                 db,
                 TestingSessionLocal,
@@ -237,7 +278,7 @@ def test_demo_seed_idempotent_and_reversible_without_touching_real_orgs(monkeypa
             assert res2["evaluations_created"] == 0
             assert res2["reports_created"] == 0
             assert res2["schedules_created"] == 0
-            assert get_demo_summary(db) == summary1
+            assert get_demo_summary(db) == summary_before_res2
 
             # Cleanup must delete ONLY CYBERSEV Demo Organization data
             clean_res = cleanup_demo_data(db, remove_org_and_users=True)

@@ -116,6 +116,76 @@ def normalize_database_url(
     )
 
 
+def is_supabase_database_url(raw_url: Optional[str]) -> bool:
+    """Returns True when the database URL targets a Supabase host or pooler endpoint."""
+    if not raw_url or not isinstance(raw_url, str) or "://" not in raw_url:
+        return False
+    scheme, rest = raw_url.strip().split("://", 1)
+    if scheme.lower().startswith("sqlite"):
+        return False
+    try:
+        parsed = urlsplit(f"postgresql://{rest}")
+        host = (parsed.hostname or "").strip().lower()
+    except ValueError:
+        return False
+    return (
+        host.endswith(".supabase.co")
+        or host.endswith(".supabase.com")
+        or host == "supabase.co"
+        or host == "supabase.com"
+    )
+
+
+def build_postgres_connect_args(resolved_url: str) -> Dict[str, Any]:
+    """Builds safe psycopg connection options for managed PostgreSQL and Supabase poolers."""
+    connect_args: Dict[str, Any] = {}
+    try:
+        _, rest = resolved_url.split("://", 1)
+        parsed = urlsplit(f"postgresql://{rest}")
+    except ValueError:
+        return connect_args
+
+    query_lower = {k.lower(): v for k, v in parse_qs(parsed.query).items()}
+    if is_supabase_database_url(resolved_url) and "sslmode" not in query_lower:
+        connect_args["sslmode"] = "require"
+
+    disable_prepared = os.getenv("DB_DISABLE_PREPARED_STATEMENTS", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    if disable_prepared or port == 6543:
+        # Supavisor / PgBouncer transaction pooling forbids server-side prepared statements.
+        connect_args["prepare_threshold"] = None
+
+    return connect_args
+
+
+def get_postgres_engine_kwargs(resolved_url: str) -> Dict[str, Any]:
+    """Computes pool sizing and connection kwargs tuned for direct PostgreSQL or Supabase Free poolers."""
+    supabase_target = is_supabase_database_url(resolved_url)
+    default_pool_size = "5" if supabase_target else "10"
+    default_max_overflow = "5" if supabase_target else "20"
+    default_recycle = "300" if supabase_target else "1800"
+
+    kwargs: Dict[str, Any] = {
+        "pool_size": int(os.getenv("DB_POOL_SIZE", default_pool_size)),
+        "max_overflow": int(os.getenv("DB_MAX_OVERFLOW", default_max_overflow)),
+        "pool_recycle": int(os.getenv("DB_POOL_RECYCLE_SECONDS", default_recycle)),
+        "pool_timeout": int(os.getenv("DB_POOL_TIMEOUT_SECONDS", "30")),
+        "pool_pre_ping": True,
+        "echo": False,
+    }
+    connect_args = build_postgres_connect_args(resolved_url)
+    if connect_args:
+        kwargs["connect_args"] = connect_args
+    return kwargs
+
+
 def create_database_engine(database_url: Optional[str] = None):
     """Creates a SQLAlchemy engine from a normalized database URL."""
     resolved = normalize_database_url(database_url)
@@ -138,15 +208,7 @@ def create_database_engine(database_url: Optional[str] = None):
 
         return eng
 
-    return create_engine(
-        resolved,
-        pool_size=int(os.getenv("DB_POOL_SIZE", "10")),
-        max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "20")),
-        pool_recycle=int(os.getenv("DB_POOL_RECYCLE_SECONDS", "1800")),
-        pool_timeout=int(os.getenv("DB_POOL_TIMEOUT_SECONDS", "30")),
-        pool_pre_ping=True,
-        echo=False,
-    )
+    return create_engine(resolved, **get_postgres_engine_kwargs(resolved))
 
 
 DATABASE_URL = normalize_database_url(os.getenv("DATABASE_URL"))

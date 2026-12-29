@@ -4,7 +4,7 @@ import time
 import uuid
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.core.auth import ROLE_ADMIN, ROLE_SECURITY_ANALYST, get_current_user, require_roles
@@ -17,6 +17,11 @@ from backend.app.schemas.ingestion import (
 )
 from backend.app.services.audit_service import record_audit_event
 from backend.app.services.ingestion_service import execute_sbom_ingestion_job, execute_scan_ingestion_job
+from backend.app.services.object_storage import (
+    StorageError,
+    StorageObjectNotFoundError,
+    object_storage,
+)
 from backend.app.services.upload_security import validate_and_store_json_upload
 from src.ingestion.grype_parser import parse_grype_report
 from src.ingestion.trivy_parser import parse_trivy_report
@@ -97,10 +102,10 @@ async def _handle_scan_upload(
         )
     except ValueError as exc:
         stored_path = file_meta.get("stored_path")
-        if stored_path and os.path.exists(stored_path):
+        if stored_path:
             try:
-                os.remove(stored_path)
-            except OSError:
+                object_storage.delete_object(stored_path, expected_org_id=current_user.org_id)
+            except Exception:
                 pass
         record_audit_event(
             db=db,
@@ -151,10 +156,10 @@ async def _handle_scan_upload(
     except Exception:
         db.rollback()
         stored_path = file_meta.get("stored_path")
-        if stored_path and os.path.exists(stored_path):
+        if stored_path:
             try:
-                os.remove(stored_path)
-            except OSError:
+                object_storage.delete_object(stored_path, expected_org_id=current_user.org_id)
+            except Exception:
                 pass
         raise
 
@@ -314,7 +319,11 @@ async def retry_ingestion_job(
             status_code=400,
             detail=f"Job '{scan_id}' is in status '{job.processing_status}' and does not require retry.",
         )
-    if not job.stored_path or not os.path.exists(job.stored_path):
+    try:
+        has_artifact = object_storage.exists(job.stored_path, expected_org_id=current_user.org_id)
+    except StorageError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+    if not has_artifact:
         raise HTTPException(
             status_code=400,
             detail="Stored upload file is unavailable; please re-upload the report.",
@@ -343,3 +352,80 @@ async def retry_ingestion_job(
     else:
         background_tasks.add_task(execute_scan_ingestion_job, job.id, session_factory)
     return _serialize_job(job)
+
+
+@router.get("/scans/{scan_id}/download")
+async def download_ingestion_artifact(
+    scan_id: str,
+    db: Session = Depends(get_db),
+    current_user: UserRecord = Depends(get_current_user),
+):
+    """Downloads the original uploaded scan or SBOM JSON payload scoped strictly to the caller's organization."""
+    job = (
+        db.query(IngestionJobRecord)
+        .filter(IngestionJobRecord.id == scan_id, IngestionJobRecord.org_id == current_user.org_id)
+        .first()
+    )
+    if not job:
+        raise HTTPException(status_code=404, detail=f"Ingestion job '{scan_id}' not found.")
+    try:
+        data = object_storage.get_bytes(job.stored_path, expected_org_id=current_user.org_id)
+    except StorageObjectNotFoundError:
+        raise HTTPException(status_code=404, detail="Stored upload artifact is missing from storage.")
+    except StorageError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+    record_audit_event(
+        db=db,
+        org_id=current_user.org_id,
+        user_id=current_user.id,
+        action="INGESTION_ARTIFACT_DOWNLOADED",
+        resource_type="ingestion_job",
+        resource_id=job.id,
+        asset_id=job.asset_id,
+        metadata={"ingestion_type": job.ingestion_type, "filename": job.filename},
+    )
+    return Response(
+        content=data,
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="{job.filename}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.delete("/scans/{scan_id}", status_code=status.HTTP_200_OK)
+async def delete_ingestion_artifact(
+    scan_id: str,
+    db: Session = Depends(get_db),
+    current_user: UserRecord = Depends(require_roles(ROLE_ADMIN)),
+):
+    """Deletes an organization-owned ingestion job record and its stored artifact safely (ADMIN only)."""
+    job = (
+        db.query(IngestionJobRecord)
+        .filter(IngestionJobRecord.id == scan_id, IngestionJobRecord.org_id == current_user.org_id)
+        .first()
+    )
+    if not job:
+        raise HTTPException(status_code=404, detail=f"Ingestion job '{scan_id}' not found.")
+
+    stored_ref = job.stored_path
+    try:
+        if stored_ref:
+            object_storage.delete_object(stored_ref, expected_org_id=current_user.org_id)
+    except StorageError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+    db.delete(job)
+    db.commit()
+    record_audit_event(
+        db=db,
+        org_id=current_user.org_id,
+        user_id=current_user.id,
+        action="INGESTION_JOB_DELETED",
+        resource_type="ingestion_job",
+        resource_id=scan_id,
+        metadata={"deleted": True},
+    )
+    return {"deleted": True, "id": scan_id}

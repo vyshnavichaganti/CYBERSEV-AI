@@ -27,6 +27,11 @@ from backend.app.db.models import (
     VerificationRecord,
 )
 from backend.app.services.audit_service import record_audit_event
+from backend.app.services.object_storage import (
+    StorageError,
+    StorageObjectNotFoundError,
+    object_storage,
+)
 from backend.app.services.sla_service import (
     TERMINAL_OR_EXEMPT_SLA_STATUSES,
     compute_sla_snapshot,
@@ -669,8 +674,17 @@ async def submit_remediation_evidence(
         },
         commit=False,
     )
-    db.commit()
-    db.refresh(evd)
+    try:
+        db.commit()
+        db.refresh(evd)
+    except Exception:
+        db.rollback()
+        if att_meta and att_meta.get("stored_path"):
+            try:
+                object_storage.delete_object(att_meta["stored_path"], expected_org_id=org_id)
+            except Exception:
+                pass
+        raise
     return evd
 
 
@@ -1317,12 +1331,15 @@ def verify_finding_remediation(
                 status_code=400,
                 detail=f"Scan '{scan_id}' belongs to asset '{job.asset_id}', not finding asset '{finding.asset_id}'.",
             )
-        if not job.stored_path or not os.path.exists(job.stored_path):
+        try:
+            scan_bytes = object_storage.get_bytes(job.stored_path, expected_org_id=org_id)
+        except StorageObjectNotFoundError:
             raise HTTPException(status_code=400, detail="Stored scan file is unavailable for verification inspection.")
+        except StorageError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc))
 
         try:
-            with open(job.stored_path, "r", encoding="utf-8") as f:
-                payload = json.load(f)
+            payload = json.loads(scan_bytes.decode("utf-8"))
             parsed = parse_trivy_report(payload) if job.ingestion_type == "SCAN_TRIVY" else parse_grype_report(payload)
             check = _check_finding_against_scan_records(
                 finding,

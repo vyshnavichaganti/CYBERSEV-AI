@@ -270,10 +270,16 @@ export default function PrioritizationQueuePage() {
                         {/* Vulnerability */}
                         <td className="py-3 px-3">
                           <div className="font-mono font-bold text-[#111111]">{item.cve_id}</div>
-                          <div className="flex items-center gap-1.5 mt-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                             <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${getSeverityBadgeBg(item.predicted_severity)}`}>
-                              ML: {item.predicted_severity}
+                              {item.severity_source ? `${item.severity_source}: ` : 'ML: '}
+                              {item.predicted_severity}
                             </span>
+                            {item.ml_predicted_severity && item.ml_predicted_severity !== item.predicted_severity && (
+                              <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${getSeverityBadgeBg(item.ml_predicted_severity)}`}>
+                                ML: {item.ml_predicted_severity}
+                              </span>
+                            )}
                             {item.cwe_id && (
                               <span className="font-mono text-[10px] text-zinc-600 bg-zinc-100 px-1 py-0.5 rounded">
                                 {item.cwe_id}

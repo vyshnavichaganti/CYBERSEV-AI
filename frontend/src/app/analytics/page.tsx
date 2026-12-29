@@ -207,10 +207,13 @@ export default function PostureAnalyticsPage() {
           <option value="DISCOVERED">DISCOVERED</option>
           <option value="ASSIGNED">ASSIGNED</option>
           <option value="IN_PROGRESS">IN_PROGRESS</option>
+          <option value="DEFERRED">DEFERRED</option>
           <option value="VERIFICATION_PENDING">VERIFICATION_PENDING</option>
           <option value="VERIFIED">VERIFIED</option>
           <option value="CLOSED">CLOSED</option>
           <option value="ACCEPTED_RISK">ACCEPTED_RISK</option>
+          <option value="REOPENED">REOPENED</option>
+          <option value="FALSE_POSITIVE">FALSE_POSITIVE</option>
         </select>
       </div>
 

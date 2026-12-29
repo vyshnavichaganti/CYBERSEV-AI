@@ -10,6 +10,7 @@ from backend.app.core.config import settings
 from backend.app.db.models import ThreatIntelRecord, VulnerabilityRecord
 from backend.app.db.session import get_db
 from backend.app.dependencies.model import get_inference_pipeline
+from backend.app.services.object_storage import object_storage
 from backend.app.services.upload_security import UPLOAD_BASE_DIR
 from src.threat_intelligence.kev_client import CATALOG_PATH as KEV_CATALOG_PATH, get_kev_client
 
@@ -99,12 +100,10 @@ async def get_system_readiness(db: Session = Depends(get_db)):
     except Exception:
         readiness_checks["pipeline_initialized"] = False
 
-    # 3. Upload/report storage accessibility
-    try:
-        os.makedirs(UPLOAD_BASE_DIR, exist_ok=True)
-        readiness_checks["storage_accessible"] = os.access(UPLOAD_BASE_DIR, os.W_OK)
-    except Exception:
-        readiness_checks["storage_accessible"] = False
+    # 3. Upload/report storage accessibility (Supabase Storage or local disk)
+    storage_health = object_storage.check_health(local_root=UPLOAD_BASE_DIR)
+    readiness_checks["storage_accessible"] = bool(storage_health.get("accessible", False))
+    details["storage"] = storage_health
 
     is_ready = all(readiness_checks.values())
     status_code = status.HTTP_200_OK if is_ready else status.HTTP_503_SERVICE_UNAVAILABLE

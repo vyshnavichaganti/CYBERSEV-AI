@@ -20,6 +20,7 @@ from backend.app.schemas.ingestion import (
 )
 from backend.app.services.audit_service import record_audit_event
 from backend.app.services.ingestion_service import execute_sbom_ingestion_job
+from backend.app.services.object_storage import object_storage
 from backend.app.services.upload_security import validate_and_store_json_upload
 from src.ingestion.sbom_parser import parse_sbom_document
 
@@ -108,16 +109,17 @@ async def upload_sbom_document(
         file=file,
         org_id=current_user.org_id,
         job_id=job_id,
+        category="sbom",
     )
 
     try:
         parsed_preview = parse_sbom_document(payload)
     except ValueError as exc:
         stored_path = file_meta.get("stored_path")
-        if stored_path and os.path.exists(stored_path):
+        if stored_path:
             try:
-                os.remove(stored_path)
-            except OSError:
+                object_storage.delete_object(stored_path, expected_org_id=current_user.org_id)
+            except Exception:
                 pass
         record_audit_event(
             db=db,
@@ -164,10 +166,10 @@ async def upload_sbom_document(
     except Exception:
         db.rollback()
         stored_path = file_meta.get("stored_path")
-        if stored_path and os.path.exists(stored_path):
+        if stored_path:
             try:
-                os.remove(stored_path)
-            except OSError:
+                object_storage.delete_object(stored_path, expected_org_id=current_user.org_id)
+            except Exception:
                 pass
         raise
 

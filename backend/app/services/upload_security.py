@@ -5,6 +5,8 @@ import re
 from typing import Any, Dict, Optional, Tuple
 from fastapi import HTTPException, UploadFile
 
+from backend.app.services.object_storage import StorageError, object_storage
+
 DEFAULT_MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))
 MAX_JSON_DEPTH = 32
 ALLOWED_EXTENSIONS = {".json"}
@@ -267,8 +269,19 @@ async def validate_and_store_evidence_attachment(
     safe_name = sanitize_filename(validated_name, default_ext=None)
     safe_evd_id = re.sub(r"[^A-Za-z0-9_-]+", "_", evidence_id)
     file_hash = hashlib.sha256(raw_bytes).hexdigest()
-    org_dir = _resolve_org_storage_dir(org_id, subdir="evidence", storage_root=storage_root)
-    stored_path = _write_new_file_exclusively(org_dir, f"{safe_evd_id}_{safe_name}", raw_bytes)
+    try:
+        stored_path = object_storage.put_bytes(
+            org_id=org_id,
+            category="evidence",
+            filename=f"{safe_evd_id}_{safe_name}",
+            raw_bytes=raw_bytes,
+            content_type=content_type or "application/octet-stream",
+            local_subdir="evidence",
+            storage_root=storage_root,
+            overwrite=False,
+        )
+    except StorageError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
 
     return {
         "filename": safe_name,
@@ -305,6 +318,8 @@ async def validate_and_store_json_upload(
     job_id: str,
     max_bytes: int = DEFAULT_MAX_UPLOAD_BYTES,
     storage_root: Optional[str] = None,
+    *,
+    category: str = "scans",
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """
     Validates filename safety, extension, MIME type, byte size, magic-byte disguised
@@ -361,8 +376,19 @@ async def validate_and_store_json_upload(
     safe_job_id = re.sub(r"[^A-Za-z0-9_-]+", "_", job_id)
     file_hash = hashlib.sha256(raw_bytes).hexdigest()
 
-    org_dir = _resolve_org_storage_dir(org_id, subdir=None, storage_root=storage_root)
-    stored_path = _write_new_file_exclusively(org_dir, f"{safe_job_id}_{safe_name}", raw_bytes)
+    try:
+        stored_path = object_storage.put_bytes(
+            org_id=org_id,
+            category=category,
+            filename=f"{safe_job_id}_{safe_name}",
+            raw_bytes=raw_bytes,
+            content_type=content_type or "application/json",
+            local_subdir=None,
+            storage_root=storage_root,
+            overwrite=False,
+        )
+    except StorageError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
 
     meta = {
         "filename": safe_name,

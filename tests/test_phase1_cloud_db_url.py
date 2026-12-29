@@ -12,7 +12,10 @@ from alembic.config import Config
 
 from backend.app.core.config import Settings
 from backend.app.db.session import (
+    build_postgres_connect_args,
     create_database_engine,
+    get_postgres_engine_kwargs,
+    is_supabase_database_url,
     normalize_database_url,
     redact_database_url,
 )
@@ -176,6 +179,84 @@ class TestPhase1PostgreSQLURLNormalization(unittest.TestCase):
         finally:
             if os.path.exists(db_path):
                 os.remove(db_path)
+
+    def test_07_supabase_session_pooler_and_transaction_pooler_defaults(self):
+        """Supabase Session/Transaction Pooler URIs get safe Free-tier pool defaults, SSL require, and prepared-statement safety."""
+        session_uri = "postgresql://postgres.projref123:p%40ss%2B99@aws-0-ap-south-1.pooler.supabase.com:5432/postgres"
+        normalized = normalize_database_url(session_uri, environment="production")
+        self.assertEqual(
+            normalized,
+            "postgresql+psycopg://postgres.projref123:p%40ss%2B99@aws-0-ap-south-1.pooler.supabase.com:5432/postgres",
+        )
+        self.assertTrue(is_supabase_database_url(normalized))
+
+        with patch.dict(os.environ, {}, clear=False):
+            for key in ("DB_POOL_SIZE", "DB_MAX_OVERFLOW", "DB_POOL_RECYCLE_SECONDS", "DB_DISABLE_PREPARED_STATEMENTS"):
+                os.environ.pop(key, None)
+
+            kw = get_postgres_engine_kwargs(normalized)
+            self.assertEqual(kw["pool_size"], 5)
+            self.assertEqual(kw["max_overflow"], 5)
+            self.assertEqual(kw["pool_recycle"], 300)
+            self.assertTrue(kw["pool_pre_ping"])
+            self.assertEqual(kw["connect_args"], {"sslmode": "require"})
+
+            # Transaction pooler port 6543 disables psycopg server-side prepared statements automatically
+            tx_uri = normalize_database_url(
+                "postgresql://postgres.projref123:pw@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?sslmode=verify-full",
+                environment="production",
+            )
+            tx_args = build_postgres_connect_args(tx_uri)
+            self.assertEqual(tx_args, {"prepare_threshold": None})
+
+            # Non-Supabase PostgreSQL retains (10, 20, 1800) defaults without injecting sslmode
+            local_pg = normalize_database_url("postgresql://postgres:pw@127.0.0.1:5432/postgres", environment="production")
+            self.assertFalse(is_supabase_database_url(local_pg))
+            local_kw = get_postgres_engine_kwargs(local_pg)
+            self.assertEqual(local_kw["pool_size"], 10)
+            self.assertEqual(local_kw["max_overflow"], 20)
+            self.assertEqual(local_kw["pool_recycle"], 1800)
+            self.assertNotIn("connect_args", local_kw)
+
+            # Engine initializes cleanly with psycopg driver
+            eng = create_database_engine(session_uri)
+            try:
+                self.assertEqual(eng.dialect.name, "postgresql")
+                self.assertEqual(eng.dialect.driver, "psycopg")
+            finally:
+                eng.dispose()
+
+    def test_08_render_production_env_vars_match_backend_config(self):
+        """Exact Render production variable names validate cleanly, consume independent JWT/HMAC keys, and default AUDIT_HMAC_KEY_ID='k1'."""
+        dummy_jwt = "test-placeholder-jwt-secret-key-at-least-32-chars-001"
+        dummy_hmac = "test-placeholder-audit-hmac-secret-at-least-32-chars-002"
+        sb_uri = "postgresql://postgres.projref123:pw@aws-0-us-east-1.pooler.supabase.com:5432/postgres"
+        env_patch = {
+            "DATABASE_URL": sb_uri,
+            "ENVIRONMENT": "production",
+            "ENABLE_API_DOCS": "false",
+            "ENABLE_HSTS": "true",
+            "CORS_ALLOWED_ORIGINS": "https://cybersev-ai.vercel.app",
+            "ALLOWED_HOSTS": "cybersev-ai-backend.onrender.com",
+            "TRUST_PROXY_HEADERS": "false",
+            "JWT_SECRET_KEY": dummy_jwt,
+            "AUDIT_HMAC_KEY": dummy_hmac,
+        }
+        with patch.dict(os.environ, env_patch, clear=False):
+            os.environ.pop("AUDIT_HMAC_KEY_ID", None)
+            os.environ.pop("ALLOW_INSECURE_DEV_DEFAULTS", None)
+            cfg = Settings.from_env()
+            cfg.validate_configuration()
+            self.assertEqual(cfg.ENVIRONMENT, "production")
+            self.assertFalse(cfg.ENABLE_API_DOCS)
+            self.assertTrue(cfg.ENABLE_HSTS)
+            self.assertFalse(cfg.TRUST_PROXY_HEADERS)
+            self.assertEqual(cfg.ALLOWED_ORIGINS, ["https://cybersev-ai.vercel.app"])
+            self.assertIn("cybersev-ai-backend.onrender.com", cfg.ALLOWED_HOSTS)
+            self.assertEqual(cfg.JWT_SECRET_KEY, dummy_jwt)
+            self.assertEqual(cfg.AUDIT_HMAC_KEY, dummy_hmac)
+            self.assertEqual(cfg.AUDIT_HMAC_KEY_ID, "k1")
+            self.assertEqual(cfg.get_audit_keyring(), {"k1": dummy_hmac})
 
 
 if __name__ == "__main__":

@@ -47,6 +47,7 @@ from backend.app.dependencies.model import get_inference_pipeline
 from backend.app.schemas.analyze import AnalyzeRequest
 from backend.app.services import analytics_service, reporting_service, upload_security
 from backend.app.services.audit_service import record_audit_event
+from backend.app.services.object_storage import object_storage
 from backend.app.services.ingestion_service import (
     execute_sbom_ingestion_job,
     execute_scan_ingestion_job,
@@ -54,6 +55,8 @@ from backend.app.services.ingestion_service import (
 from backend.app.services.remediation_service import (
     add_remediation_comment,
     assign_or_reassign_finding,
+    create_risk_acceptance_request,
+    decide_risk_acceptance_request,
     submit_remediation_evidence,
     transition_finding_lifecycle,
     verify_finding_remediation,
@@ -68,6 +71,70 @@ from src.threat_intelligence.nvd_client import NVDClient, get_nvd_client
 DEMO_ORG_ID = "org-cybersev-demo"
 DEMO_ORG_NAME = "CYBERSEV Demo Organization"
 DEMO_ORG_SLUG = "cybersev-demo"
+
+DEMO_CVE_IDS: List[str] = [
+    "CVE-2023-25690",
+    "CVE-2023-44487",
+    "CVE-2021-44228",
+    "CVE-2023-34362",
+    "CVE-2024-3400",
+    "CVE-2024-21626",
+    "CVE-2024-1086",
+    "CVE-2024-3094",
+    "CVE-2024-11846",
+    "CVE-2024-11357",
+    "CVE-2022-21247",
+    "CVE-2024-20910",
+]
+
+DEMO_ANALYSES: List[Dict[str, Any]] = [
+    {
+        "cve_id": "CVE-2023-34362",
+        "asset_id": "STORAGE-01",
+        "cpe_vendor": "progress",
+        "cpe_product": "moveit_transfer",
+        "description": "In Progress MOVEit Transfer before 2021.0.6, 2021.1.4, 2022.0.4, 2022.1.5, and 2023.0.1, a SQL injection vulnerability has been found in the MOVEit Transfer web application that could allow an unauthenticated attacker to gain access to MOVEit Transfer's database.",
+        "cwe_id": "CWE-89",
+    },
+    {
+        "cve_id": "CVE-2021-44228",
+        "asset_id": "PROD-API-01",
+        "cpe_vendor": "apache",
+        "cpe_product": "log4j2",
+        "description": "Apache Log4j2 2.0-beta9 through 2.15.0 JNDI features used in configuration, log messages, and parameters do not protect against attacker controlled LDAP and other JNDI related endpoints allowing remote code execution.",
+        "cwe_id": "CWE-502",
+    },
+    {
+        "cve_id": "CVE-2024-11846",
+        "asset_id": "MONITOR-01",
+        "cpe_vendor": "unknown_vendor",
+        "cpe_product": "unknown_product",
+        "description": "The web portal does not sanitise and escape a parameter before outputting it back in the page, leading to a Reflected Cross-Site Scripting which could be used against high privilege users such as admin.",
+        "cwe_id": "CWE-79",
+    },
+    {
+        "cve_id": "CVE-2022-21247",
+        "asset_id": "PROD-DB-01",
+        "cpe_vendor": "oracle",
+        "cpe_product": "database_server",
+        "description": "Vulnerability in the Core RDBMS component of Oracle Database Server. Supported versions that are affected are 12.2.0.1 and 19c. Difficult to exploit vulnerability allows high privileged attacker to obtain unauthorized read access.",
+        "cwe_id": "CWE-200",
+    },
+]
+
+DEMO_REPORT_SPECS: List[Tuple[str, str]] = [
+    ("EXECUTIVE_SECURITY_POSTURE", "PDF"),
+    ("VULNERABILITY_ASSESSMENT", "CSV"),
+    ("REMEDIATION_SLA_PERFORMANCE", "JSON"),
+]
+
+DEMO_SCHEDULE_SPEC: Dict[str, Any] = {
+    "name": "[DEMO DATA] Weekly Executive Security Posture",
+    "report_type": "EXECUTIVE_SECURITY_POSTURE",
+    "export_format": "PDF",
+    "frequency": "WEEKLY",
+    "is_enabled": True,
+}
 
 # 8 realistic synthetic enterprise assets using RFC 5737 TEST-NET-1 (192.0.2.0/24)
 # and RFC 1918 private documentation ranges (10.240.0.0/16).
@@ -808,6 +875,50 @@ def _build_demo_sbom_documents() -> List[Dict[str, Any]]:
     ]
 
 
+def _tag_demo_fixture_doc(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Ensures every synthetic scan/SBOM JSON payload contains explicit in-file demo markers."""
+    payload = doc.get("payload")
+    if not isinstance(payload, dict):
+        return doc
+    if "Results" in payload:
+        meta = dict(payload.get("Metadata") or {})
+        meta.setdefault("cybersev_demo_fixture", True)
+        meta.setdefault("note", "[DEMO DATA] Synthetic Trivy JSON demonstration fixture.")
+        payload["Metadata"] = meta
+    elif "matches" in payload:
+        desc = dict(payload.get("descriptor") or {})
+        desc.setdefault("cybersev_demo_fixture", True)
+        desc.setdefault("note", "[DEMO DATA] Synthetic Grype JSON demonstration fixture.")
+        payload["descriptor"] = desc
+    elif payload.get("bomFormat") == "CycloneDX":
+        meta = dict(payload.get("metadata") or {})
+        props = list(meta.get("properties") or [])
+        if not any(isinstance(p, dict) and p.get("name") == "cybersev:demo_fixture" for p in props):
+            props.append({"name": "cybersev:demo_fixture", "value": "[DEMO DATA] Synthetic CycloneDX 1.5 fixture"})
+        meta["properties"] = props
+        payload["metadata"] = meta
+    elif "spdxVersion" in payload:
+        cinfo = dict(payload.get("creationInfo") or {})
+        cinfo.setdefault("comment", "[DEMO DATA] Synthetic SPDX 2.3 SBOM demonstration fixture.")
+        payload["creationInfo"] = cinfo
+    return doc
+
+
+def build_demo_scan_documents() -> List[Dict[str, Any]]:
+    """Public accessor for canonical demo Trivy & Grype JSON scan payloads."""
+    return [_tag_demo_fixture_doc(d) for d in _build_demo_scan_documents()]
+
+
+def build_demo_remediation_verify_scan() -> Dict[str, Any]:
+    """Public accessor for the clean follow-up verification scan on DEV-BUILD-01."""
+    return _tag_demo_fixture_doc(_build_demo_remediation_verify_scan())
+
+
+def build_demo_sbom_documents() -> List[Dict[str, Any]]:
+    """Public accessor for canonical CycloneDX 1.5 and SPDX 2.3 SBOM payloads."""
+    return [_tag_demo_fixture_doc(d) for d in _build_demo_sbom_documents()]
+
+
 def ensure_demo_organization(db: Session) -> OrganizationRecord:
     """Idempotently creates or returns the isolated CYBERSEV Demo Organization."""
     org = (
@@ -893,8 +1004,16 @@ def _store_and_create_job(
     file_hash = hashlib.sha256(raw_bytes).hexdigest()
     job_id = f"ing-{uuid.uuid4().hex[:12]}"
     safe_name = upload_security.sanitize_filename(filename, default_ext=".json")
-    org_dir = upload_security._resolve_org_storage_dir(org_id)
-    stored_path = upload_security._write_new_file_exclusively(org_dir, f"{job_id}_{safe_name}", raw_bytes)
+    category = "sbom" if ingestion_type.startswith("SBOM_") else "scans"
+    stored_path = object_storage.put_bytes(
+        org_id=org_id,
+        category=category,
+        filename=f"{job_id}_{safe_name}",
+        raw_bytes=raw_bytes,
+        content_type="application/json",
+        local_subdir=None,
+        overwrite=False,
+    )
     now_ts = time.time()
     job = IngestionJobRecord(
         id=job_id,
@@ -1100,7 +1219,7 @@ def seed_demo_data(
 
     # 2. Run Trivy & Grype scanner ingestions through real parsers and ingestion_service
     scan_jobs_executed = 0
-    for doc in _build_demo_scan_documents():
+    for doc in build_demo_scan_documents():
         _, ran = _ingest_scan_if_missing(
             db,
             session_factory,
@@ -1116,7 +1235,7 @@ def seed_demo_data(
 
     # 3. Run CycloneDX & SPDX SBOM ingestions
     sbom_jobs_executed = 0
-    for doc in _build_demo_sbom_documents():
+    for doc in build_demo_sbom_documents():
         _, ran = _ingest_sbom_if_missing(
             db,
             session_factory,
@@ -1136,7 +1255,7 @@ def seed_demo_data(
         session_factory,
         org_id=org_id,
         actor_user_id=actor_id,
-        doc=_build_demo_remediation_verify_scan(),
+        doc=build_demo_remediation_verify_scan(),
         nvd_client=nvd,
         epss_client=epss,
         kev_client=kev,
@@ -1340,46 +1459,60 @@ def seed_demo_data(
             )
             remediation_actions += 1
 
+        # (f) DEFERRED: CVE-2024-11357 on MONITOR-01 (non-internet-facing staging server)
+        f_deferred = _find("CVE-2024-11357", "MONITOR-01")
+        if _is_untouched(f_deferred):
+            assign_or_reassign_finding(
+                db,
+                org_id=org_id,
+                finding_id=f_deferred.id,
+                actor=actor_user,
+                assignee_user_id=actor_user.id,
+                owner_team="Site Reliability Engineering",
+                priority_level="MEDIUM",
+                instructions="[DEMO DATA] Upgrade goodlayers-core plugin to >= 2.0.10 during next staging release.",
+            )
+            transition_finding_lifecycle(
+                db,
+                org_id=org_id,
+                finding_id=f_deferred.id,
+                actor=actor_user,
+                target_status="DEFERRED",
+                reason="[DEMO DATA] Deferred to scheduled sprint window; staging console restricted to internal VPN.",
+            )
+            remediation_actions += 1
+
+        # (g) ACCEPTED_RISK: CVE-2024-20910 on PROD-DB-01 (formal ADMIN risk acceptance exception)
+        f_accepted = _find("CVE-2024-20910", "PROD-DB-01")
+        if _is_untouched(f_accepted):
+            req_acc = create_risk_acceptance_request(
+                db,
+                org_id=org_id,
+                finding_id=f_accepted.id,
+                actor=actor_user,
+                risk_owner="Database Reliability Engineering",
+                business_justification="[DEMO DATA] Low-severity info disclosure requires high privilege and cannot be patched before Q2 Oracle RU window.",
+                compensating_controls="[DEMO DATA] Segmented VPC subnet, MFA bastion access, and SIEM query auditing enabled.",
+                expires_at=time.time() + (90.0 * 86400.0),
+                supporting_evidence="[DEMO DATA] DB segmentation verification ticket #DB-2026-104.",
+            )
+            decide_risk_acceptance_request(
+                db,
+                org_id=org_id,
+                finding_id=f_accepted.id,
+                request_id=req_acc.id,
+                actor=actor_user,
+                approved=True,
+                approval_note="[DEMO DATA] Compensating database perimeter controls verified; exception granted for 90 days.",
+            )
+            remediation_actions += 1
+
     # 6. Run real ML /analyze evaluations & signed AuditCertificates across all 4 ML classes
     from backend.app.api.routes.analyze import _execute_analysis
 
     pipeline = get_inference_pipeline()
-    demo_analyses = [
-        {
-            "cve_id": "CVE-2023-34362",
-            "asset_id": "STORAGE-01",
-            "cpe_vendor": "progress",
-            "cpe_product": "moveit_transfer",
-            "description": "In Progress MOVEit Transfer before 2021.0.6, 2021.1.4, 2022.0.4, 2022.1.5, and 2023.0.1, a SQL injection vulnerability has been found in the MOVEit Transfer web application that could allow an unauthenticated attacker to gain access to MOVEit Transfer's database.",
-            "cwe_id": "CWE-89",
-        },
-        {
-            "cve_id": "CVE-2021-44228",
-            "asset_id": "PROD-API-01",
-            "cpe_vendor": "apache",
-            "cpe_product": "log4j2",
-            "description": "Apache Log4j2 2.0-beta9 through 2.15.0 JNDI features used in configuration, log messages, and parameters do not protect against attacker controlled LDAP and other JNDI related endpoints allowing remote code execution.",
-            "cwe_id": "CWE-502",
-        },
-        {
-            "cve_id": "CVE-2024-11846",
-            "asset_id": "MONITOR-01",
-            "cpe_vendor": "unknown_vendor",
-            "cpe_product": "unknown_product",
-            "description": "The web portal does not sanitise and escape a parameter before outputting it back in the page, leading to a Reflected Cross-Site Scripting which could be used against high privilege users such as admin.",
-            "cwe_id": "CWE-79",
-        },
-        {
-            "cve_id": "CVE-2022-21247",
-            "asset_id": "PROD-DB-01",
-            "cpe_vendor": "oracle",
-            "cpe_product": "database_server",
-            "description": "Vulnerability in the Core RDBMS component of Oracle Database Server. Supported versions that are affected are 12.2.0.1 and 19c. Difficult to exploit vulnerability allows high privileged attacker to obtain unauthorized read access.",
-            "cwe_id": "CWE-200",
-        },
-    ]
     evaluations_created = 0
-    for item in demo_analyses:
+    for item in DEMO_ANALYSES:
         exists_eval = (
             db.query(RiskEvaluationRecord)
             .filter(
@@ -1410,11 +1543,7 @@ def seed_demo_data(
 
     # 7. Generate demo PDF / CSV / JSON reports & schedule via reporting_service (idempotent)
     reports_created = 0
-    for rtype, fmt in (
-        ("EXECUTIVE_SECURITY_POSTURE", "PDF"),
-        ("VULNERABILITY_ASSESSMENT", "CSV"),
-        ("REMEDIATION_SLA_PERFORMANCE", "JSON"),
-    ):
+    for rtype, fmt in DEMO_REPORT_SPECS:
         already_rep = (
             db.query(GeneratedReportRecord)
             .filter(
@@ -1438,7 +1567,7 @@ def seed_demo_data(
 
     schedules_created = 0
     if actor_user is not None:
-        sched_name = "[DEMO DATA] Weekly Executive Security Posture"
+        sched_name = DEMO_SCHEDULE_SPEC["name"]
         existing_sched = (
             db.query(ReportScheduleRecord)
             .filter(ReportScheduleRecord.org_id == org_id, ReportScheduleRecord.name == sched_name)
@@ -1450,11 +1579,11 @@ def seed_demo_data(
                 org_id=org_id,
                 actor=actor_user,
                 name=sched_name,
-                report_type="EXECUTIVE_SECURITY_POSTURE",
-                export_format="PDF",
-                frequency="WEEKLY",
+                report_type=DEMO_SCHEDULE_SPEC["report_type"],
+                export_format=DEMO_SCHEDULE_SPEC["export_format"],
+                frequency=DEMO_SCHEDULE_SPEC["frequency"],
                 filters=analytics_service._normalized_filters_dict(),
-                is_enabled=True,
+                is_enabled=DEMO_SCHEDULE_SPEC["is_enabled"],
             )
             schedules_created += 1
 
@@ -1553,19 +1682,14 @@ def cleanup_demo_data(db: Session, *, remove_org_and_users: bool = False) -> Dic
 
     db.commit()
 
-    # Clean only the demo org's upload/report subdirectory
-    safe_org = re.sub(r"[^A-Za-z0-9_-]+", "_", oid)
-    base_uploads = os.path.realpath(upload_security.UPLOAD_BASE_DIR)
-    demo_dir = os.path.abspath(os.path.join(base_uploads, safe_org))
-    removed_files = False
-    if os.path.commonpath([base_uploads, demo_dir]) == base_uploads and os.path.exists(demo_dir):
-        shutil.rmtree(demo_dir, ignore_errors=True)
-        removed_files = True
+    # Clean only the demo org's stored artifacts (Supabase bucket prefix + local directory)
+    storage_cleanup = object_storage.delete_org_artifacts(oid)
 
     return {
         "cleaned": True,
         "org_id": oid,
         "removed_org_and_users": remove_org_and_users,
-        "removed_storage_dir": removed_files,
+        "removed_storage_dir": bool(storage_cleanup.get("removed_local_dir", False)),
+        "removed_remote_objects": int(storage_cleanup.get("deleted_remote_objects", 0)),
         "deleted": deleted,
     }

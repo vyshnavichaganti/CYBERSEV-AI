@@ -85,4 +85,39 @@ docker compose -f docker-compose.prod.yml exec backend alembic current
   ```bash
   git tag -a v2.0.0 -m "CYBERSEV-AI 2.0 Production Hardening Release"
   ```
-- **Secret Prevention:** Keep `.gitignore` covering `.env`, `data/*.db*`, `data/uploads/*`, and `deploy/certs/`. Never force-add ignored credential or database files.
+- **Secret Prevention:** Keep `.gitignore` covering `.env*` (preserving `!.env.example`), `*.db*`, `data/uploads/*`, `.venv/`, `.venv-*/`, `logs/`, and `deploy/certs/`. Never force-add ignored credential or database files.
+
+---
+
+## 6. Cloud Deployment Requirements (Render Backend + Vercel Frontend + Supabase)
+
+When deploying the decoupled cloud topology (Vercel Next.js frontend + Render Docker/FastAPI backend via [render.yaml](../render.yaml)):
+
+1. **External Persistent Database & Artifact Storage Prerequisites (Required Before Seeding Demo Data):**
+   - **PostgreSQL (`DATABASE_URL`):** Connect Render Managed PostgreSQL (`cybersev-postgres`, PostgreSQL 16) **or** a Supabase PostgreSQL Session Pooler URI (`postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres`). Without `DATABASE_URL` and `ENVIRONMENT=production`, FastAPI falls back to ephemeral local SQLite, which is **wiped on every Render sleep, restart, or redeploy**.
+   - **Artifact Storage (choose one):**
+     - **Option A — Private Supabase Storage (`cybersev-artifacts`, recommended on Render Free):** Create a private bucket `cybersev-artifacts` (`public = false`) and set backend-only env vars `STORAGE_BACKEND=supabase`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `SUPABASE_STORAGE_BUCKET=cybersev-artifacts`. Never expose `SUPABASE_SERVICE_ROLE_KEY` to Vercel/frontend.
+     - **Option B — Render Persistent Disk (`cybersev-data`, Starter plan or higher):** Mount at `/var/data/cybersev` and set `UPLOAD_STORAGE_DIR=/var/data/cybersev/uploads`, `KEV_CACHE_PATH=/var/data/cybersev/threat_intel/cisa_kev.json`, `EPSS_CACHE_PATH=/var/data/cybersev/threat_intel/epss_cache.json`.
+   - **Hardened Production Env Vars:**
+     - `ENVIRONMENT=production`
+     - `ENABLE_API_DOCS=false`
+     - `ENABLE_HSTS=true`
+     - `TRUST_PROXY_HEADERS=false`
+     - `JWT_SECRET_KEY=<>=32-char random secret>`
+     - `AUDIT_HMAC_KEY=<independent >=32-char random secret>`
+     - `AUDIT_HMAC_KEY_ID=k1` (recommended explicit key ID; defaults to `k1`)
+     - `CORS_ALLOWED_ORIGINS=https://cybersev-ai.vercel.app` (explicit origin; wildcards rejected in production)
+     - `ALLOWED_HOSTS=<your-backend-service>.onrender.com`
+
+2. **Vercel Frontend Configuration:**
+   - Set `NEXT_PUBLIC_API_URL=https://<your-backend-service>.onrender.com/api/v1` (note: `getApiBaseUrl()` in [frontend/src/lib/api.ts](../frontend/src/lib/api.ts) also automatically appends `/api/v1` to absolute `http(s)://` origins if omitted).
+
+3. **Persistence Verification & Demo Walkthrough Population:**
+   ```bash
+   # Verify production PostgreSQL & writable persistent disk before seeding
+   curl -fsS https://<your-backend-service>.onrender.com/api/v1/ready | python3 -m json.tool
+   # Confirm: details.environment == "production", details.database.dialect == "postgresql", readiness_checks.storage_accessible == true
+
+   # Populate isolated demo organization idempotently via HTTPS APIs (zero hardcoded credentials)
+   python scripts/seed_production_demo_api.py --base-url https://<your-backend-service>.onrender.com --admin-email demo.admin@example.local
+   ```

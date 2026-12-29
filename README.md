@@ -126,9 +126,10 @@ Container manifests ([backend/Dockerfile](backend/Dockerfile), [frontend/Dockerf
 |---|---|---|---|
 | `JWT_SECRET_KEY` | **REQUIRED (Prod)** | Signs HS256 JWT tokens (`>=32` random chars in prod) | Ephemeral dev secret if unset |
 | `AUDIT_HMAC_KEY` | **REQUIRED (Prod)** | Signs HMAC-SHA512 audit integrity certificates (`>=32` chars; supports `AUDIT_HMAC_KEY_ID` & `AUDIT_HMAC_PREVIOUS_KEYS`) | Domain-separated dev fallback if unset |
-| `BACKEND_INTERNAL_URL` | **REQUIRED** | Upstream FastAPI URL used by runtime Next.js proxy | `http://127.0.0.1:8000` |
-| `DATABASE_URL` | **OPTIONAL** | SQLAlchemy DSN (SQLite WAL dev / normalized `postgresql+psycopg://` prod) | `sqlite:///./data/cybersev.db` |
-| `CORS_ALLOWED_ORIGINS` | **OPTIONAL** | Explicit comma-separated origin allowlist (no `*`) | `http://localhost:3000,http://127.0.0.1:3000` |
+| `BACKEND_INTERNAL_URL` | **REQUIRED (Proxy)** | Upstream FastAPI URL used by runtime Next.js proxy | `http://127.0.0.1:8000` |
+| `NEXT_PUBLIC_API_URL` | **OPTIONAL** | Frontend browser API base URL (`/api/v1` proxy or direct `https://<backend>/api/v1`; absolute origins auto-append `/api/v1`) | `/api/v1` |
+| `DATABASE_URL` | **REQUIRED (Prod)** | SQLAlchemy DSN (SQLite WAL dev / normalized `postgresql+psycopg://` prod; Render ephemeral SQLite is unsafe for persistence) | `sqlite:///./data/cybersev.db` |
+| `CORS_ALLOWED_ORIGINS` | **OPTIONAL** | Explicit comma-separated origin allowlist (no `*`; explicitly includes `https://cybersev-ai.vercel.app`) | `http://localhost:3000,http://127.0.0.1:3000,https://cybersev-ai.vercel.app` |
 | `ALLOWED_HOSTS` | **OPTIONAL** | Trusted `Host` header allowlist | Localhost / service hosts |
 | `TRUSTED_PROXY_CIDRS` | **OPTIONAL** | Trusted proxy CIDRs for right-to-left `X-Forwarded-For` parsing | `127.0.0.1/32,::1/128` |
 | `ENVIRONMENT` | **OPTIONAL** | `development` or `production` (strict safety checks) | `development` |
@@ -150,12 +151,19 @@ python scripts/audit_and_correct_research_validation.py
 # 3. Reproduce Robustness & Explainability Suite
 python scripts/test_robustness_and_explainability.py
 
-# 4. Run Automated Backend Runtime & Workflow Suite (261 tests, 27 subtests passed in .venv)
+# 4. Run Automated Backend Runtime & Workflow Suite (282 tests, 27 subtests passed in .venv)
 pytest tests/ --ignore=tests/test_research_validation.py -v
 
 # 5. Run Research Validation Suite (6 tests passed in Python 3.10.9 with matplotlib)
 pytest tests/test_research_validation.py -v
+
+# 6. Populate Local or Persistent PostgreSQL Demo Organization (Zero Hardcoded Passwords)
+python scripts/seed_demo_data.py --seed --create-admin --admin-email demo.admin@example.local
+# Or for deployed PostgreSQL + persistent-disk environments via public HTTPS API:
+python scripts/seed_production_demo_api.py --base-url https://<your-backend>.onrender.com --admin-email demo.admin@example.local
 ```
+
+> **Cloud Persistence Requirement:** Before running `scripts/seed_production_demo_api.py` on Render, attach Managed PostgreSQL (`DATABASE_URL`), mount a Persistent Disk at `/var/data/cybersev` (`UPLOAD_STORAGE_DIR`, `KEV_CACHE_PATH`, `EPSS_CACHE_PATH`), and set `ENVIRONMENT=production`. See [docs/DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md) for the complete Render + Vercel walkthrough.
 
 ### Authoritative Project & Capstone Documents
 - **Final Academic Project Report:** [docs/FINAL_PROJECT_REPORT.md](docs/FINAL_PROJECT_REPORT.md)
