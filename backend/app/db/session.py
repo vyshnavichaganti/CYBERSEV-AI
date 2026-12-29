@@ -1,8 +1,9 @@
 import logging
 import os
+import re
 import time
-from typing import Any, Dict, Generator, Optional
-from urllib.parse import parse_qs, urlsplit
+from typing import Any, Dict, Generator, Optional, Tuple
+from urllib.parse import parse_qs, quote, urlsplit
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker, declarative_base
 
@@ -11,6 +12,48 @@ logger = logging.getLogger("cybersev_db")
 DB_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "data"))
 os.makedirs(DB_DIR, exist_ok=True)
 SQLITE_DB_PATH = os.path.join(DB_DIR, "cybersev.db")
+
+_SAFE_USERINFO_TOKEN_RE = re.compile(
+    r"^(?:[A-Za-z0-9\-._~!$&'()*+,;=]|%[0-9A-Fa-f]{2})*$"
+)
+
+
+def _encode_userinfo_component(raw: str) -> str:
+    """Percent-encodes raw URL userinfo delimiters (@, :, /, #, ?, %, etc.) without double-encoding valid escapes."""
+    if not raw or _SAFE_USERINFO_TOKEN_RE.match(raw):
+        return raw
+    return quote(raw, safe="-._~!$&'()*+,;=")
+
+
+def _split_postgres_rest(rest_clean: str) -> Tuple[Optional[str], str]:
+    """
+    Splits `<userinfo>@<host[:port]/db?query>` right-to-left so unencoded `@`, `:`, `/`, `#`, `?`,
+    or `[` `]` inside a password never mis-split host/port/path authority.
+    """
+    if "@" not in rest_clean:
+        return None, rest_clean
+
+    at_indices = [i for i, ch in enumerate(rest_clean) if ch == "@"]
+    for idx in reversed(at_indices):
+        userinfo_cand = rest_clean[:idx]
+        target_cand = rest_clean[idx + 1 :]
+        if not target_cand:
+            continue
+        try:
+            parsed = urlsplit(f"postgresql://{target_cand}")
+            _ = parsed.port
+        except ValueError:
+            continue
+        if parsed.fragment or "@" in parsed.netloc:
+            continue
+        query_params = parse_qs(parsed.query)
+        has_host = bool(parsed.hostname) or bool(query_params.get("host"))
+        has_db = bool(parsed.path.lstrip("/"))
+        if has_host and has_db:
+            return userinfo_cand, target_cand
+
+    last_at = at_indices[-1]
+    return rest_clean[:last_at], rest_clean[last_at + 1 :]
 
 
 def redact_database_url(raw_url: Optional[str]) -> str:
@@ -21,9 +64,11 @@ def redact_database_url(raw_url: Optional[str]) -> str:
     if scheme.lower().startswith("sqlite"):
         return f"{scheme}://<local-sqlite>"
     if "@" in rest:
-        host_and_path = rest.split("@", 1)[1]
-        return f"{scheme}://***@{host_and_path.split('?', 1)[0]}"
-    return f"{scheme}://{rest.split('?', 1)[0]}"
+        _, host_and_path = _split_postgres_rest(rest)
+        clean_target = host_and_path.split("?", 1)[0].split("#", 1)[0]
+        return f"{scheme}://***@{clean_target}"
+    clean_target = rest.split("?", 1)[0].split("#", 1)[0]
+    return f"{scheme}://{clean_target}"
 
 
 def normalize_database_url(
@@ -89,13 +134,25 @@ def normalize_database_url(
         rest_clean = rest.strip()
         if not rest_clean:
             raise ValueError("Malformed PostgreSQL database URL: missing host and database name.")
+
+        userinfo, target_part = _split_postgres_rest(rest_clean)
+        if not target_part:
+            raise ValueError(
+                f"Malformed PostgreSQL database URL ({redact_database_url(text_url)}): missing host and database name."
+            )
+
         try:
-            parsed = urlsplit(f"postgresql://{rest_clean}")
+            parsed = urlsplit(f"postgresql://{target_part}")
             _ = parsed.port
         except ValueError as exc:
             raise ValueError(
                 f"Malformed PostgreSQL database URL ({redact_database_url(text_url)}): invalid port or authority."
             ) from exc
+
+        if parsed.fragment or "@" in parsed.netloc:
+            raise ValueError(
+                f"Malformed PostgreSQL database URL ({redact_database_url(text_url)}): invalid port or authority."
+            )
 
         query_params = parse_qs(parsed.query)
         has_host = bool(parsed.hostname) or bool(query_params.get("host"))
@@ -108,7 +165,26 @@ def normalize_database_url(
             raise ValueError(
                 f"Malformed PostgreSQL database URL ({redact_database_url(text_url)}): missing database name."
             )
-        return f"postgresql+psycopg://{rest_clean}"
+
+        if userinfo is not None:
+            if not userinfo:
+                raise ValueError(
+                    f"Malformed PostgreSQL database URL ({redact_database_url(text_url)}): empty credentials block."
+                )
+            if ":" in userinfo:
+                raw_user, raw_pass = userinfo.split(":", 1)
+                if not raw_user:
+                    raise ValueError(
+                        f"Malformed PostgreSQL database URL ({redact_database_url(text_url)}): missing username."
+                    )
+                safe_userinfo = f"{_encode_userinfo_component(raw_user)}:{_encode_userinfo_component(raw_pass)}"
+            else:
+                safe_userinfo = _encode_userinfo_component(userinfo)
+            normalized_rest = f"{safe_userinfo}@{target_part}"
+        else:
+            normalized_rest = target_part
+
+        return f"postgresql+psycopg://{normalized_rest}"
 
     raise ValueError(
         f"Unsupported database URL scheme '{scheme}'. Expected postgres://, postgresql://, "
@@ -124,7 +200,8 @@ def is_supabase_database_url(raw_url: Optional[str]) -> bool:
     if scheme.lower().startswith("sqlite"):
         return False
     try:
-        parsed = urlsplit(f"postgresql://{rest}")
+        _, target_part = _split_postgres_rest(rest.strip())
+        parsed = urlsplit(f"postgresql://{target_part}")
         host = (parsed.hostname or "").strip().lower()
     except ValueError:
         return False
@@ -141,7 +218,8 @@ def build_postgres_connect_args(resolved_url: str) -> Dict[str, Any]:
     connect_args: Dict[str, Any] = {}
     try:
         _, rest = resolved_url.split("://", 1)
-        parsed = urlsplit(f"postgresql://{rest}")
+        _, target_part = _split_postgres_rest(rest.strip())
+        parsed = urlsplit(f"postgresql://{target_part}")
     except ValueError:
         return connect_args
 

@@ -1,7 +1,12 @@
+import logging
+import os
 import time
 from typing import Optional
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import text
 from sqlalchemy.orm import Session
-from backend.app.db.session import engine, SessionLocal, Base
+from backend.app.db.session import engine, SessionLocal, Base, redact_database_url
 from backend.app.db.models import (
     OrganizationRecord,
     AssetRecord,
@@ -13,21 +18,71 @@ from src.asset_context.demo_catalog import get_demo_assets
 from src.threat_intelligence.epss_client import get_epss_client
 from src.threat_intelligence.kev_client import get_kev_client
 
+logger = logging.getLogger("cybersev_init_db")
 DEFAULT_ORG_ID = "org-default"
+_ALEMBIC_INI_PATH = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "..", "..", "alembic.ini")
+)
+_PG_MIGRATION_LOCK_KEY = 84729103
+
+
+def run_alembic_migrations(target_engine=None) -> None:
+    """
+    Applies pending Alembic migrations up to `head` idempotently.
+    Uses a PostgreSQL advisory lock when targeting PostgreSQL so concurrent
+    worker startups cannot race while applying DDL changes.
+    """
+    active_engine = target_engine or engine
+    if not os.path.exists(_ALEMBIC_INI_PATH):
+        raise FileNotFoundError(f"Alembic configuration not found at '{_ALEMBIC_INI_PATH}'.")
+
+    resolved_url = active_engine.url.render_as_string(hide_password=False)
+    cfg = Config(_ALEMBIC_INI_PATH)
+    # Prevent ConfigParser '%' interpolation errors on percent-encoded DB passwords
+    cfg.set_main_option("sqlalchemy.url", resolved_url.replace("%", "%%"))
+
+    if active_engine.dialect.name == "postgresql":
+        with active_engine.connect() as lock_conn:
+            lock_conn.execute(text(f"SELECT pg_advisory_lock({_PG_MIGRATION_LOCK_KEY})"))
+            lock_conn.commit()
+            try:
+                command.upgrade(cfg, "head")
+            finally:
+                try:
+                    lock_conn.execute(text(f"SELECT pg_advisory_unlock({_PG_MIGRATION_LOCK_KEY})"))
+                    lock_conn.commit()
+                except Exception:
+                    pass
+    else:
+        command.upgrade(cfg, "head")
 
 
 def init_database(
     session_factory=None,
     target_engine=None,
     seed_demo_data: bool = True,
+    run_migrations: Optional[bool] = None,
 ) -> None:
     """
-    Initializes database tables and ensures the default organization exists.
+    Initializes database schema (via Alembic migrations when targeting the runtime database)
+    and ensures the default organization exists.
     Seeds demo enterprise assets and core reference CVEs only when tables are empty.
     Safe and idempotent across repeated invocations.
     """
     active_engine = target_engine or engine
     active_session_factory = session_factory or SessionLocal
+    should_migrate = run_migrations if run_migrations is not None else (target_engine is None)
+
+    if should_migrate:
+        try:
+            run_alembic_migrations(active_engine)
+        except Exception as exc:
+            logger.error(
+                "Startup Alembic migration failed for %s: %s",
+                redact_database_url(str(active_engine.url.render_as_string(hide_password=True))),
+                type(exc).__name__,
+            )
+            raise
 
     Base.metadata.create_all(bind=active_engine)
 

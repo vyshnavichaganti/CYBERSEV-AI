@@ -10,7 +10,10 @@ import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
 
+from sqlalchemy.engine import make_url
+
 from backend.app.core.config import Settings
+from backend.app.db.init_db import init_database, run_alembic_migrations
 from backend.app.db.session import (
     build_postgres_connect_args,
     create_database_engine,
@@ -257,6 +260,104 @@ class TestPhase1PostgreSQLURLNormalization(unittest.TestCase):
             self.assertEqual(cfg.AUDIT_HMAC_KEY, dummy_hmac)
             self.assertEqual(cfg.AUDIT_HMAC_KEY_ID, "k1")
             self.assertEqual(cfg.get_audit_keyring(), {"k1": dummy_hmac})
+
+    def test_09_raw_and_encoded_passwords_with_special_characters_and_redaction(self):
+        """
+        Supabase Session Pooler URLs with unencoded or encoded @, :, /, #, %, ?, [ ]
+        in passwords normalize cleanly, preserve exact password for SQLAlchemy/psycopg,
+        and never leak password fragments in error messages or redaction output.
+        """
+        raw_passwords = [
+            "p@ssword",
+            "p:ssword",
+            "p/ssword",
+            "p#ssword",
+            "p%ssword",
+            "p?ssword",
+            "p[ss]word",
+            "mix@:/#%?![1]pw",
+        ]
+        for pw in raw_passwords:
+            raw_uri = (
+                f"postgresql://postgres.projref123:{pw}"
+                "@aws-0-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require"
+            )
+            with self.subTest(raw_pw=pw):
+                normalized = normalize_database_url(raw_uri, environment="production")
+                parsed_sa = make_url(normalized)
+                self.assertEqual(parsed_sa.username, "postgres.projref123")
+                self.assertEqual(parsed_sa.password, pw)
+                self.assertEqual(parsed_sa.host, "aws-0-ap-south-1.pooler.supabase.com")
+                self.assertEqual(parsed_sa.port, 5432)
+                self.assertTrue(is_supabase_database_url(raw_uri))
+                self.assertTrue(is_supabase_database_url(normalized))
+
+                # Engine creation and psycopg conninfo parsing both succeed cleanly
+                eng = create_database_engine(raw_uri)
+                try:
+                    self.assertEqual(eng.url.password, pw)
+                finally:
+                    eng.dispose()
+
+                # Redaction must strip ALL password characters even when '@' appears inside password
+                redacted = redact_database_url(raw_uri)
+                self.assertEqual(
+                    redacted,
+                    "postgresql://***@aws-0-ap-south-1.pooler.supabase.com:5432/postgres",
+                )
+                for fragment in (pw, "ssword", "projref123"):
+                    self.assertNotIn(fragment, redacted)
+
+        # Already percent-encoded password with @, :, /, #, % must NOT be double-encoded
+        encoded_uri = (
+            "postgresql://postgres.projref123:a%40b%3Ac%2Fd%23e%25f"
+            "@aws-0-ap-south-1.pooler.supabase.com:5432/postgres"
+        )
+        norm_enc = normalize_database_url(encoded_uri, environment="production")
+        self.assertIn(":a%40b%3Ac%2Fd%23e%25f@", norm_enc)
+        self.assertEqual(make_url(norm_enc).password, "a@b:c/d#e%f")
+
+        # Malformed host with '@' inside password still rejects safely without leaking credentials
+        secret_at_pw = "Top@Secret/With#Symbols"
+        bad_with_at = f"postgresql://postgres.projref:{secret_at_pw}@bad-host:notaport/postgres"
+        with self.assertRaises(ValueError) as ctx:
+            normalize_database_url(bad_with_at, environment="production")
+        self.assertNotIn(secret_at_pw, str(ctx.exception))
+        self.assertNotIn("Top", str(ctx.exception))
+        self.assertNotIn("With#Symbols", str(ctx.exception))
+
+    def test_10_startup_init_database_runs_alembic_migrations_idempotently(self):
+        """
+        Startup init_database(run_migrations=True) executes Alembic upgrade through 0009
+        before API startup even when invoked directly without Docker entrypoint CMD.
+        """
+        fd, db_path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        eng = None
+        try:
+            db_url = f"sqlite:///{db_path}"
+            eng = create_database_engine(db_url)
+            sf = sa.orm.sessionmaker(autocommit=False, autoflush=False, bind=eng)
+
+            # Call init_database with explicit run_migrations=True and seed_demo_data=False
+            init_database(session_factory=sf, target_engine=eng, seed_demo_data=False, run_migrations=True)
+            # Re-running must remain cleanly idempotent
+            run_alembic_migrations(eng)
+
+            conn = sqlite3.connect(db_path)
+            ver = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            conn.close()
+
+            self.assertEqual(ver, "0009_fm14_remove_epss_server_default")
+            self.assertIn("organizations", tables)
+            self.assertIn("findings", tables)
+            self.assertIn("audit_certificates", tables)
+        finally:
+            if eng is not None:
+                eng.dispose()
+            if os.path.exists(db_path):
+                os.remove(db_path)
 
 
 if __name__ == "__main__":

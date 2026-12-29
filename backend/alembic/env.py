@@ -16,7 +16,7 @@ import backend.app.db.models  # noqa: F401 - register all ORM metadata
 
 config = context.config
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 _raw_url = config.get_main_option("sqlalchemy.url") or os.getenv("DATABASE_URL") or DATABASE_URL
 _resolved_url = normalize_database_url(_raw_url)
