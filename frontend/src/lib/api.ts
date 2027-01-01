@@ -19,6 +19,7 @@ import {
   ThreatIntelligenceData,
   BenchmarkResponse,
   VerifyAuditResponse,
+  AuditLogChainVerificationResponse,
   CveLookupResponse,
   JsonMetricsResponse,
   AuthTokenResponse,
@@ -498,6 +499,14 @@ export async function fetchAuditLogs(params?: {
     `/audit-logs${qs ? `?${qs}` : ''}`,
     { cache: 'no-store', headers: buildHeaders(false) },
     'Audit logs API error'
+  );
+}
+
+export async function verifyAuditLogChain(): Promise<AuditLogChainVerificationResponse> {
+  return requestJson<AuditLogChainVerificationResponse>(
+    '/audit-logs/verify',
+    { cache: 'no-store', headers: buildHeaders(false) },
+    'Audit chain verification API error'
   );
 }
 

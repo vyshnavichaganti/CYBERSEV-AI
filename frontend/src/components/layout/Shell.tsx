@@ -14,6 +14,10 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() || '/';
   const router = useRouter();
   const { authStatus, refreshSession } = useAuth();
+  // Intentionally treat only '/' and '/login' as public routes.
+  // '/health' renders Administrator & Developer Telemetry (/ready DB dialect/latency, cache counts,
+  // and /metrics/json runtime counters) and therefore remains gated behind organization authentication;
+  // anonymous visitors retain public liveness visibility via the Header API status badge (/api/v1/health).
   const isPublicRoute = pathname === '/' || pathname === '/login';
 
   useEffect(() => {

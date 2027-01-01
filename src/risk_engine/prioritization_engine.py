@@ -54,10 +54,23 @@ def determine_remediation_urgency(
 
     if (is_kev and (is_exposed or is_prod or is_critical_asset)) or (risk_score >= 0.80 and is_active_threat):
         urgency = RemediationUrgency.IMMEDIATE
-        rationale = "Active exploitation documented in CISA KEV on mission-critical or internet-exposed asset. Out-of-band response required."
+        if is_kev:
+            rationale = "Active exploitation documented in CISA KEV on mission-critical or internet-exposed asset. Out-of-band response required."
+        else:
+            epss_pct = f"{epss_score * 100:.1f}%" if epss_available and epss_score is not None else "elevated"
+            rationale = (
+                f"Critical contextual risk ({risk_score * 100:.0f}/100) with high empirical exploitation likelihood "
+                f"(FIRST EPSS {epss_pct}; not listed in CISA KEV). Out-of-band response required."
+            )
     elif (risk_score >= 0.60) or is_kev or (sev_upper == "CRITICAL" and is_prod):
         urgency = RemediationUrgency.URGENT
-        rationale = "High contextual exposure on production environment or confirmed threat actor targeting. Scheduled expedited remediation required."
+        if is_kev:
+            rationale = "Active exploitation documented in CISA KEV on internal asset. Scheduled expedited remediation required."
+        else:
+            rationale = (
+                "High contextual exposure on production or critical asset environment (not listed in CISA KEV). "
+                "Scheduled expedited remediation required."
+            )
     elif (risk_score >= 0.40) or (epss_available and epss_score >= 0.10) or (sev_upper in ["HIGH", "CRITICAL"]):
         urgency = RemediationUrgency.HIGH
         rationale = "Elevated technical severity or moderate exploitation likelihood. Address within standard sprint window."

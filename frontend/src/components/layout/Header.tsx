@@ -15,24 +15,24 @@ export default function Header({ onMenuToggle }: { onMenuToggle?: () => void }) 
   }
 
   return (
-    <header className="h-16 border-b border-[#E5E0D4] bg-[#FFFFFF]/95 backdrop-blur-md px-3 sm:px-4 md:px-6 flex items-center justify-between gap-2 sticky top-0 z-30 shadow-xs">
-      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+    <header className="h-16 border-b border-[#E5E0D4] bg-[#FFFFFF]/95 backdrop-blur-md px-2.5 sm:px-4 md:px-6 flex items-center justify-between gap-1.5 sm:gap-2 sticky top-0 z-30 shadow-xs">
+      <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
         {onMenuToggle && (
           <button
             type="button"
             onClick={onMenuToggle}
             aria-label="Toggle navigation menu"
-            className="md:hidden shrink-0 p-2 rounded-lg border border-[#E5E0D4] bg-[#F7F4EC] text-[#111111] hover:bg-[#EAE3D2]"
+            className="md:hidden shrink-0 p-1.5 sm:p-2 rounded-lg border border-[#E5E0D4] bg-[#F7F4EC] text-[#111111] hover:bg-[#EAE3D2]"
           >
             <Menu className="w-4 h-4" />
           </button>
         )}
-        <Link href="/" className="flex items-center gap-2 sm:gap-3 group min-w-0">
-        <div className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-lg bg-[#F4EFE2] border border-[#E5D7B5] flex items-center justify-center text-[#8A6D2B] font-serif font-bold text-base sm:text-lg shadow-xs group-hover:border-[#B89A5A] transition-colors">
+        <Link href="/" className="flex items-center gap-1.5 sm:gap-3 group shrink-0">
+        <div className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-lg bg-[#F4EFE2] border border-[#E5D7B5] flex items-center justify-center text-[#8A6D2B] font-serif font-bold text-sm sm:text-lg shadow-xs group-hover:border-[#B89A5A] transition-colors">
           CS
         </div>
-        <div className="min-w-0">
-          <h1 className="text-xs sm:text-sm font-bold tracking-wider text-[#111111] uppercase font-mono-code flex items-center gap-2 whitespace-nowrap">
+        <div className="shrink-0">
+          <h1 className="text-[11px] sm:text-sm font-bold tracking-tight sm:tracking-wider text-[#111111] uppercase font-mono-code flex items-center gap-2 whitespace-nowrap">
             CYBERSEV-AI
             <span className="hidden sm:inline-flex text-[10px] px-2 py-0.5 rounded badge-gold font-normal tracking-normal">
               ENTERPRISE
@@ -43,12 +43,12 @@ export default function Header({ onMenuToggle }: { onMenuToggle?: () => void }) 
       </Link>
       </div>
 
-      <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+      <div className="flex items-center gap-1 sm:gap-3 min-w-0 shrink-0">
         {user ? (
-          <div className="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-lg bg-[#F7F4EC] border border-[#E5E0D4] text-xs min-w-0">
+          <div className="flex items-center gap-1 sm:gap-2 px-1.5 sm:px-3 py-1 sm:py-1.5 rounded-lg bg-[#F7F4EC] border border-[#E5E0D4] text-xs min-w-0">
             <UserCheck className="w-3.5 h-3.5 text-[#8A6D2B] shrink-0" />
             <span
-              className="font-semibold text-[#111111] max-w-[70px] sm:max-w-[120px] truncate"
+              className="font-semibold text-[#111111] max-w-[54px] min-[420px]:max-w-[78px] sm:max-w-[120px] truncate"
               title={user.organization_name || user.org_id}
             >
               {user.organization_name || user.org_id}
@@ -61,7 +61,8 @@ export default function Header({ onMenuToggle }: { onMenuToggle?: () => void }) 
               type="button"
               onClick={handleSignOut}
               title="Sign out"
-              className="ml-0.5 sm:ml-1 text-[#7D7565] hover:text-[#991B1B]"
+              aria-label="Sign out"
+              className="ml-0.5 sm:ml-1 text-[#7D7565] hover:text-[#991B1B] shrink-0"
             >
               <LogOut className="w-3.5 h-3.5" />
             </button>

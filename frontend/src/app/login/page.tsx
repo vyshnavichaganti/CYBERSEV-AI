@@ -137,11 +137,14 @@ function LoginContent() {
         {mode === 'register' && (
           <>
             <div>
-              <label className="block text-xs font-semibold text-[#141414] mb-1">
+              <label htmlFor="login-org-name" className="block text-xs font-semibold text-[#141414] mb-1">
                 Organization Name
               </label>
               <input
+                id="login-org-name"
+                name="organization_name"
                 type="text"
+                autoComplete="organization"
                 required
                 value={orgName}
                 onChange={(e) => setOrgName(e.target.value)}
@@ -150,11 +153,14 @@ function LoginContent() {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-[#141414] mb-1">
+              <label htmlFor="login-full-name" className="block text-xs font-semibold text-[#141414] mb-1">
                 Administrator Full Name
               </label>
               <input
+                id="login-full-name"
+                name="full_name"
                 type="text"
+                autoComplete="name"
                 required
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
@@ -166,9 +172,14 @@ function LoginContent() {
         )}
 
         <div>
-          <label className="block text-xs font-semibold text-[#141414] mb-1">Work Email</label>
+          <label htmlFor="login-email" className="block text-xs font-semibold text-[#141414] mb-1">
+            Work Email
+          </label>
           <input
+            id="login-email"
+            name="email"
             type="email"
+            autoComplete="email"
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
@@ -178,11 +189,14 @@ function LoginContent() {
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-[#141414] mb-1">
+          <label htmlFor="login-password" className="block text-xs font-semibold text-[#141414] mb-1">
             Password {mode === 'register' && '(minimum 8 characters)'}
           </label>
           <input
+            id="login-password"
+            name="password"
             type="password"
+            autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
             required
             minLength={mode === 'register' ? 8 : 1}
             value={password}

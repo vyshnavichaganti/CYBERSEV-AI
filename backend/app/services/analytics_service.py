@@ -218,14 +218,20 @@ def _collect_data_freshness(db: Session, org_id: str) -> Dict[str, Any]:
     last_nvd = db.query(func.max(VulnerabilityRecord.last_updated_at)).scalar()
     kev_synced_at = None
     kev_catalog_released_at = None
+    kev_loaded = False
+    kev_sync_status = "UNINITIALIZED"
     try:
         from src.threat_intelligence.kev_client import get_kev_client
         kev_summary = get_kev_client().get_summary()
         kev_synced_at = kev_summary.get("last_synced_at")
         kev_catalog_released_at = kev_summary.get("catalog_released_at")
+        kev_loaded = bool(kev_summary.get("is_loaded", False))
+        kev_sync_status = str(kev_summary.get("sync_status") or "UNINITIALIZED")
     except Exception:
         kev_synced_at = None
         kev_catalog_released_at = None
+        kev_loaded = False
+        kev_sync_status = "UNINITIALIZED"
 
     return {
         "timezone": "UTC",
@@ -234,6 +240,8 @@ def _collect_data_freshness(db: Session, org_id: str) -> Dict[str, Any]:
         "last_nvd_sync_at": last_nvd,
         "last_kev_sync_at": kev_synced_at,
         "last_kev_catalog_released_at": kev_catalog_released_at,
+        "kev_loaded": kev_loaded,
+        "kev_sync_status": kev_sync_status,
     }
 
 

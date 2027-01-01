@@ -286,7 +286,14 @@ export default function SecurityDashboardPage() {
               <div className="p-3 rounded bg-[#F7F4EC] border border-[#E5E0D4] font-mono-code text-[11px] space-y-1">
                 <div>Last Successful Ingestion: {ov.data_freshness.last_successful_ingestion_at ? new Date(ov.data_freshness.last_successful_ingestion_at * 1000).toLocaleString() : 'Never'}</div>
                 <div>Last EPSS Sync: {ov.data_freshness.last_epss_sync_at ? new Date(ov.data_freshness.last_epss_sync_at * 1000).toLocaleString() : 'Not synced'}</div>
-                <div>Last CISA KEV Sync: {ov.data_freshness.last_kev_sync_at || 'Local catalog'}</div>
+                <div>
+                  Last CISA KEV Sync:{' '}
+                  {ov.data_freshness.last_kev_sync_at
+                    ? new Date(ov.data_freshness.last_kev_sync_at).toLocaleString()
+                    : ov.data_freshness.kev_loaded
+                      ? 'Local catalog'
+                      : 'Not synced locally yet (Unavailable)'}
+                </div>
                 <div>Unresolved Findings / SBOM Comps: {ov.unresolved_findings} / {ov.unresolved_sbom_components}</div>
               </div>
               <ul className="space-y-1 max-h-40 overflow-y-auto font-mono-code text-[11px] text-[#524C40]">

@@ -176,7 +176,9 @@ export default function AssetsPage() {
       owner_team: asset.owner_team || 'SecOps',
       business_unit: asset.business_unit || '',
       location: asset.location || '',
-      affected_software_csv: (asset.affected_software || []).join(', '),
+      affected_software_csv: (asset.affected_software || [])
+        .filter((s) => s.trim().toLowerCase() !== 'unknown')
+        .join(', '),
       tags_csv: (asset.tags || []).join(', '),
       description: asset.description || '',
       internet_facing: asset.internet_facing,
@@ -195,7 +197,7 @@ export default function AssetsPage() {
       const softwareList = form.affected_software_csv
         .split(',')
         .map((s) => s.trim())
-        .filter(Boolean);
+        .filter((s) => Boolean(s) && s.toLowerCase() !== 'unknown');
       const tagsList = form.tags_csv
         .split(',')
         .map((s) => s.trim())
@@ -895,7 +897,9 @@ export default function AssetsPage() {
                   </div>
                   <div>
                     <strong>Software Inventory:</strong>{' '}
-                    {(selectedDetail.affected_software || []).join(', ') || 'None recorded'}
+                    {(selectedDetail.affected_software || [])
+                      .filter((s) => s.trim().toLowerCase() !== 'unknown')
+                      .join(', ') || 'None recorded'}
                   </div>
                 </div>
                 <div>

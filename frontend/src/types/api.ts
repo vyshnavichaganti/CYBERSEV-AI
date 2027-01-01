@@ -461,6 +461,19 @@ export interface VerifyAuditResponse {
   message: string;
 }
 
+export interface AuditLogChainVerificationResponse {
+  verified: boolean;
+  status: string;
+  org_id: string;
+  algorithm: string;
+  total_records: number;
+  signed_records_checked: number;
+  legacy_unsigned_records: number;
+  tampered_record_ids: number[];
+  broken_chain_record_ids: number[];
+  missing_key_ids: string[];
+}
+
 export interface BenchmarkStrategyMetrics {
   top_10_kev_hit_count: number;
   precision_at_10: number;
@@ -906,6 +919,8 @@ export interface OverviewAnalytics {
     last_epss_sync_at?: number | null;
     last_nvd_sync_at?: number | null;
     last_kev_sync_at?: string | null;
+    kev_loaded?: boolean;
+    kev_sync_status?: string | null;
   };
   metric_definitions: Record<string, { formula: string; notes: string }>;
 }

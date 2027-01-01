@@ -12,8 +12,12 @@ import {
   CheckCircle2,
   RefreshCw,
 } from 'lucide-react';
-import { ApiError, fetchAuditLogs, verifyAuditCertificate } from '@/lib/api';
-import { AuditLogEntry, VerifyAuditResponse } from '@/types/api';
+import { ApiError, fetchAuditLogs, verifyAuditCertificate, verifyAuditLogChain } from '@/lib/api';
+import {
+  AuditLogChainVerificationResponse,
+  AuditLogEntry,
+  VerifyAuditResponse,
+} from '@/types/api';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
 import { useAuth } from '@/components/auth/AuthProvider';
 
@@ -32,6 +36,13 @@ export default function AuditPage() {
 
   const [searchTerm, setSearchTerm] = useState('');
   const [actionFilter, setActionFilter] = useState('');
+  const [availableActions, setAvailableActions] = useState<string[]>([]);
+  const [totalLogCount, setTotalLogCount] = useState<number>(0);
+
+  // Audit Chain Verification State
+  const [verifyingChain, setVerifyingChain] = useState(false);
+  const [chainError, setChainError] = useState<string | null>(null);
+  const [chainResult, setChainResult] = useState<AuditLogChainVerificationResponse | null>(null);
 
   // Integrity Digest Verifier State
   const [hashInput, setHashInput] = useState('');
@@ -50,6 +61,13 @@ export default function AuditPage() {
         limit: 100,
       });
       setLogs(data);
+      const batchActions = data.map((l) => l.action).filter(Boolean);
+      if (!actionFilter) {
+        setAvailableActions(Array.from(new Set(batchActions)).sort());
+        setTotalLogCount(data.length);
+      } else {
+        setAvailableActions((prev) => Array.from(new Set([...prev, ...batchActions])).sort());
+      }
     } catch (err: unknown) {
       const st = err instanceof ApiError ? err.status : undefined;
       setError({
@@ -71,6 +89,24 @@ export default function AuditPage() {
       active = false;
     };
   }, [authStatus, loadLogs]);
+
+  async function handleVerifyAuditChain() {
+    setVerifyingChain(true);
+    setChainError(null);
+    try {
+      const res = await verifyAuditLogChain();
+      setChainResult(res);
+    } catch (err: unknown) {
+      setChainResult(null);
+      setChainError(
+        err instanceof Error
+          ? err.message
+          : 'Audit chain verification request failed. Please check backend connectivity.'
+      );
+    } finally {
+      setVerifyingChain(false);
+    }
+  }
 
   async function handleVerifyDigest(e: React.FormEvent) {
     e.preventDefault();
@@ -108,7 +144,9 @@ export default function AuditPage() {
     );
   });
 
-  const uniqueActions = Array.from(new Set(logs.map((l) => l.action))).sort();
+  const actionOptions = availableActions.length > 0
+    ? availableActions
+    : Array.from(new Set(logs.map((l) => l.action))).sort();
 
   return (
     <Shell>
@@ -128,15 +166,101 @@ export default function AuditPage() {
               Organization-scoped immutable security and administrative audit events (ADMIN access enforced), plus RFC 8785 JCS SHA-256 and keyed HMAC-SHA512 audit certificate verification (symmetric server-managed key rotation; not native FIPS 204 ML-DSA-65).
             </p>
           </div>
-          <button
-            type="button"
-            onClick={loadLogs}
-            className="px-3.5 py-2 rounded-lg bg-[#111111] text-[#F7F4EC] text-xs font-semibold flex items-center gap-1.5 hover:bg-[#282828] self-start"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Refresh
-          </button>
+          <div className="flex flex-wrap items-center gap-2 self-start">
+            <button
+              type="button"
+              onClick={handleVerifyAuditChain}
+              disabled={verifyingChain}
+              className="px-3.5 py-2 rounded-lg bg-[#FFFFFF] border border-[#B89A5A] text-[#111111] text-xs font-semibold flex items-center gap-1.5 hover:bg-[#F7F4EC] disabled:opacity-50"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-[#8A6D2B]" />
+              {verifyingChain ? 'Verifying Audit Chain...' : 'Verify Audit Chain'}
+            </button>
+            <button
+              type="button"
+              onClick={loadLogs}
+              className="px-3.5 py-2 rounded-lg bg-[#111111] text-[#F7F4EC] text-xs font-semibold flex items-center gap-1.5 hover:bg-[#282828]"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Refresh
+            </button>
+          </div>
         </div>
+
+        {(chainError || chainResult) && (
+          <div className="card-cream p-4 space-y-2">
+            {chainError && (
+              <div
+                role="alert"
+                className="p-3 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B] flex items-center gap-2 font-mono-code"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{chainError}</span>
+              </div>
+            )}
+            {chainResult && (
+              <div
+                role="status"
+                className={`p-4 rounded-lg border text-xs font-mono-code space-y-1.5 ${
+                  chainResult.verified
+                    ? 'bg-emerald-50 border-emerald-200 text-[#18794E]'
+                    : 'bg-red-50 border-red-200 text-[#B42318]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold flex items-center gap-2">
+                    {chainResult.verified ? (
+                      <CheckCircle2 className="w-4 h-4" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4" />
+                    )}
+                    CHAIN STATUS: {chainResult.status}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setChainResult(null)}
+                    className="text-xs text-[#5E5A52] hover:text-[#111111]"
+                  >
+                    [ Close ]
+                  </button>
+                </div>
+                <div className="text-[11px] text-[#111111] flex flex-wrap gap-x-4 gap-y-1">
+                  <span>
+                    Records checked: <strong>{chainResult.signed_records_checked}</strong> /{' '}
+                    <strong>{chainResult.total_records}</strong>
+                  </span>
+                  <span>
+                    Legacy unsigned: <strong>{chainResult.legacy_unsigned_records}</strong>
+                  </span>
+                  <span>
+                    Tampered IDs:{' '}
+                    <strong>
+                      {chainResult.tampered_record_ids.length > 0
+                        ? chainResult.tampered_record_ids.join(', ')
+                        : 'None'}
+                    </strong>
+                  </span>
+                  <span>
+                    Broken chain IDs:{' '}
+                    <strong>
+                      {chainResult.broken_chain_record_ids.length > 0
+                        ? chainResult.broken_chain_record_ids.join(', ')
+                        : 'None'}
+                    </strong>
+                  </span>
+                  {chainResult.missing_key_ids.length > 0 && (
+                    <span>
+                      Missing keys: <strong>{chainResult.missing_key_ids.join(', ')}</strong>
+                    </span>
+                  )}
+                </div>
+                <div className="text-[11px] text-[#5E5A52]">
+                  Algorithm: <strong className="text-[#111111]">{chainResult.algorithm}</strong>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Integrity Digest Verification Tool */}
         <form onSubmit={handleVerifyDigest} className="card-cream p-5 space-y-4">
@@ -263,12 +387,13 @@ export default function AuditPage() {
             </div>
 
             <select
+              aria-label="Filter audit logs by action"
               value={actionFilter}
               onChange={(e) => setActionFilter(e.target.value)}
               className="bg-[#FFFFFF] border border-[#E5E0D4] rounded-lg px-3 py-2 text-xs font-mono-code"
             >
-              <option value="">All Actions ({logs.length})</option>
-              {uniqueActions.map((act) => (
+              <option value="">All Actions ({totalLogCount || logs.length})</option>
+              {actionOptions.map((act) => (
                 <option key={act} value={act}>
                   {act}
                 </option>
