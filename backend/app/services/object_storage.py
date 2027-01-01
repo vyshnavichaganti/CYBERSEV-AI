@@ -191,10 +191,16 @@ class ObjectStorageService:
         sb_key = (
             os.getenv("SUPABASE_SERVICE_ROLE_KEY", settings.SUPABASE_SERVICE_ROLE_KEY) or ""
         ).strip()
+        if len(sb_key) >= 2 and ((sb_key[0] == sb_key[-1] == '"') or (sb_key[0] == sb_key[-1] == "'")):
+            sb_key = sb_key[1:-1].strip()
+        if sb_key.lower().startswith("bearer "):
+            sb_key = sb_key[7:].strip()
         bucket = (
             os.getenv("SUPABASE_STORAGE_BUCKET", settings.SUPABASE_STORAGE_BUCKET).strip()
             or DEFAULT_SUPABASE_BUCKET
         )
+        if len(bucket) >= 2 and ((bucket[0] == bucket[-1] == '"') or (bucket[0] == bucket[-1] == "'")):
+            bucket = bucket[1:-1].strip()
         timeout = float(
             os.getenv(
                 "SUPABASE_STORAGE_TIMEOUT_SECONDS",
@@ -233,6 +239,11 @@ class ObjectStorageService:
                 "Supabase Storage is not configured in backend environment variables.",
                 error_code="MissingSupabaseConfig",
             )
+        if cfg["service_role_key"].startswith("sb_publishable_"):
+            raise StorageConfigurationError(
+                "SUPABASE_SERVICE_ROLE_KEY is set to a publishable key instead of a secret/service-role key.",
+                error_code="PublishableKeyProvided",
+            )
         cfg["supabase_url"] = normalize_supabase_url(cfg["supabase_url"])
         cfg["bucket"] = validate_bucket_name(cfg["bucket"])
         return cfg
@@ -250,10 +261,15 @@ class ObjectStorageService:
             self._http_client = None
 
     def _supabase_headers(self, service_key: str, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
-        headers = {
-            "Authorization": f"Bearer {service_key}",
-            "apikey": service_key,
-        }
+        # New Supabase opaque secret keys (`sb_secret_...`) are NOT JWTs: sending them in
+        # `Authorization: Bearer` triggers HTTP 400 Invalid Compact JWS / 401 in Storage API.
+        if service_key.startswith("sb_secret_"):
+            headers = {"apikey": service_key}
+        else:
+            headers = {
+                "Authorization": f"Bearer {service_key}",
+                "apikey": service_key,
+            }
         if extra:
             headers.update(extra)
         return headers
@@ -627,11 +643,22 @@ class ObjectStorageService:
                         "private": not is_public,
                         "accessible": True,
                     }
+                safe_detail = ""
+                try:
+                    err_body = resp.json() if resp.content else {}
+                    if isinstance(err_body, dict):
+                        raw_err = str(err_body.get("error") or err_body.get("message") or "").strip()
+                        if raw_err and "sb_" not in raw_err and "eyJ" not in raw_err and "http" not in raw_err.lower():
+                            token = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw_err).strip("_")[:48]
+                            if token:
+                                safe_detail = f":{token}"
+                except Exception:
+                    safe_detail = ""
                 return {
                     "backend": "supabase",
                     "bucket": bucket,
                     "accessible": False,
-                    "error": f"HTTP_{resp.status_code}",
+                    "error": f"HTTP_{resp.status_code}{safe_detail}",
                 }
             except StorageError as exc:
                 return {

@@ -585,6 +585,94 @@ def test_supabase_url_normalization_and_health_error_diagnostics():
             assert r_dash.status_code == 503
             assert r_dash.json()["readiness_checks"]["storage_accessible"] is False
             assert r_dash.json()["details"]["storage"]["error"] == "DashboardURLProvided"
+
+        with patch.dict(
+            os.environ,
+            {**base_env, "SUPABASE_SERVICE_ROLE_KEY": "sb_publishable_fake_placeholder_001"},
+            clear=False,
+        ):
+            r_pub = client.get("/api/v1/ready")
+            assert r_pub.status_code == 503
+            assert r_pub.json()["details"]["storage"]["error"] == "PublishableKeyProvided"
+    finally:
+        object_storage.close()
+        object_storage._http_client = orig_client
+        iso_db.close()
+
+
+def test_sb_secret_key_uses_apikey_header_without_bearer_jwt_and_surfaces_http_400_reason():
+    """
+    New Supabase `sb_secret_` keys are non-JWT opaque keys: sending `Authorization: Bearer sb_secret_...`
+    triggers HTTP 400 Invalid Compact JWS on Supabase Storage, so only `apikey` must be sent.
+    """
+    seen_headers: List[Dict[str, str]] = []
+    secret_key = "sb_secret_test_placeholder_key_value_001"
+    objects: Dict[str, bytes] = {}
+
+    def _sb_secret_handler(request: httpx.Request) -> httpx.Response:
+        seen_headers.append({k.lower(): v for k, v in request.headers.items()})
+        auth = request.headers.get("authorization")
+        apikey = request.headers.get("apikey")
+        # Simulate strict Supabase Storage rejecting Bearer sb_secret_ with HTTP 400 Invalid Compact JWS
+        if auth and auth.startswith("Bearer sb_secret_"):
+            return httpx.Response(400, json={"statusCode": "400", "error": "Invalid Compact JWS"})
+        if apikey != secret_key:
+            return httpx.Response(401, json={"error": "Unauthorized"})
+
+        p = request.url.path
+        if p == "/storage/v1/bucket/cybersev-artifacts":
+            return httpx.Response(200, json={"id": "cybersev-artifacts", "public": False})
+        if p == "/storage/v1/bucket/missing-bucket":
+            return httpx.Response(400, json={"statusCode": "404", "error": "Bucket not found"})
+        if request.method == "POST" and p.startswith("/storage/v1/object/cybersev-artifacts/"):
+            key = p.split("/storage/v1/object/cybersev-artifacts/", 1)[1]
+            objects[key] = bytes(request.content)
+            return httpx.Response(200, json={"Key": f"cybersev-artifacts/{key}"})
+        if request.method == "GET" and p.startswith("/storage/v1/object/authenticated/cybersev-artifacts/"):
+            key = p.split("/storage/v1/object/authenticated/cybersev-artifacts/", 1)[1]
+            return httpx.Response(200, content=objects[key])
+        if request.method == "DELETE" and p.startswith("/storage/v1/object/cybersev-artifacts/"):
+            key = p.split("/storage/v1/object/cybersev-artifacts/", 1)[1]
+            objects.pop(key, None)
+            return httpx.Response(200, json={"message": "Deleted"})
+        return httpx.Response(404, json={"error": "not_found"})
+
+    iso_db = IsolatedTestDatabase(seed_demo_data=True)
+    orig_client = object_storage._http_client
+    try:
+        object_storage.close()
+        object_storage._http_client = httpx.Client(transport=httpx.MockTransport(_sb_secret_handler))
+        client = TestClient(app)
+        env = {
+            "STORAGE_BACKEND": "supabase",
+            "SUPABASE_URL": "https://proj123.supabase.co",
+            "SUPABASE_SERVICE_ROLE_KEY": f' "{secret_key}" ',
+            "SUPABASE_STORAGE_BUCKET": "cybersev-artifacts",
+        }
+        with patch.dict(os.environ, env, clear=False):
+            r = client.get("/api/v1/ready")
+            assert r.status_code == 200, r.text
+            assert r.json()["readiness_checks"]["storage_accessible"] is True
+            assert r.json()["details"]["storage"]["private"] is True
+            assert "authorization" not in seen_headers[-1]
+            assert seen_headers[-1]["apikey"] == secret_key
+
+            # Verify put/get/delete roundtrip under sb_secret_ key
+            uri = object_storage.put_bytes(
+                org_id="org-sb-secret",
+                category="reports",
+                filename="rpt-1.pdf",
+                raw_bytes=b"%PDF-sb-secret-ok",
+                content_type="application/pdf",
+            )
+            assert object_storage.get_bytes(uri, expected_org_id="org-sb-secret") == b"%PDF-sb-secret-ok"
+            assert object_storage.delete_object(uri, expected_org_id="org-sb-secret") is True
+
+            # Verify HTTP 400 Bucket not found surfaces safe detail token
+            with patch.dict(os.environ, {**env, "SUPABASE_STORAGE_BUCKET": "missing-bucket"}, clear=False):
+                r_miss = client.get("/api/v1/ready")
+                assert r_miss.status_code == 503
+                assert r_miss.json()["details"]["storage"]["error"] == "HTTP_400:Bucket_not_found"
     finally:
         object_storage.close()
         object_storage._http_client = orig_client
