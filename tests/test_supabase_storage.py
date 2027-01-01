@@ -677,3 +677,74 @@ def test_sb_secret_key_uses_apikey_header_without_bearer_jwt_and_surfaces_http_4
         object_storage.close()
         object_storage._http_client = orig_client
         iso_db.close()
+
+
+def test_health_generic_error_prefers_sanitized_message_and_status_code():
+    """
+    When Supabase Storage returns `{"error": "Error", "message": ...}`, check_health()
+    must surface the meaningful message (and distinct statusCode) while redacting secrets/URLs.
+    """
+    scenarios = [
+        (
+            400,
+            {"statusCode": "404", "error": "Error", "message": "Bucket not found"},
+            "HTTP_400:404_Bucket_not_found",
+        ),
+        (
+            400,
+            {"statusCode": "400", "error": "Error", "message": "Invalid Compact JWS"},
+            "HTTP_400:Invalid_Compact_JWS",
+        ),
+        (
+            400,
+            {
+                "statusCode": "401",
+                "error": "Error",
+                "message": "Auth Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig url https://proj123.supabase.co/storage/v1",
+            },
+            "HTTP_400:401_Auth_cred_redacted_url_url_redacted",
+        ),
+        (
+            400,
+            {
+                "statusCode": "403",
+                "error": "Error",
+                "message": "Rejected sb_secret_real_secret_value with password=mysecret and apikey=anothersecret",
+            },
+            "HTTP_400:403_Rejected_key_redacted_with_cred_redacted_and_cred_redacted",
+        ),
+    ]
+
+    orig_client = object_storage._http_client
+    iso_db = IsolatedTestDatabase(seed_demo_data=True)
+    try:
+        client = TestClient(app)
+        env = {
+            "STORAGE_BACKEND": "supabase",
+            "SUPABASE_URL": "https://proj123.supabase.co",
+            "SUPABASE_SERVICE_ROLE_KEY": "sb_secret_test_placeholder_key_value_001",
+            "SUPABASE_STORAGE_BUCKET": "cybersev-artifacts",
+        }
+        for http_status, body, expected_error in scenarios:
+            object_storage.close()
+            object_storage._http_client = httpx.Client(
+                transport=httpx.MockTransport(
+                    lambda req, s=http_status, b=body: httpx.Response(s, json=b)
+                )
+            )
+            with patch.dict(os.environ, env, clear=False):
+                r = client.get("/api/v1/ready")
+                assert r.status_code == 503
+                err = r.json()["details"]["storage"]["error"]
+                assert err == expected_error
+                assert not err.endswith("_")
+                assert "eyJ" not in err
+                assert "sb_secret_" not in err
+                assert "https://" not in err
+                assert "mysecret" not in err
+                assert "anothersecret" not in err
+                assert "Bearer" not in err
+    finally:
+        object_storage.close()
+        object_storage._http_client = orig_client
+        iso_db.close()

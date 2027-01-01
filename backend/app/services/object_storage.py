@@ -647,9 +647,38 @@ class ObjectStorageService:
                 try:
                     err_body = resp.json() if resp.content else {}
                     if isinstance(err_body, dict):
-                        raw_err = str(err_body.get("error") or err_body.get("message") or "").strip()
-                        if raw_err and "sb_" not in raw_err and "eyJ" not in raw_err and "http" not in raw_err.lower():
-                            token = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw_err).strip("_")[:48]
+                        err_val = str(err_body.get("error") or "").strip()
+                        msg_val = str(err_body.get("message") or "").strip()
+                        hint_val = str(
+                            err_body.get("hint") or err_body.get("error_description") or ""
+                        ).strip()
+                        sc_val = str(err_body.get("statusCode") or "").strip()
+
+                        if err_val and err_val.lower() not in {"error", "unknown"}:
+                            raw_err = err_val
+                        else:
+                            raw_err = msg_val or hint_val or err_val
+
+                        if sc_val.isdigit() and sc_val != str(resp.status_code):
+                            if err_val.lower() in {"", "error", "unknown"}:
+                                raw_err = f"{sc_val}_{raw_err}" if raw_err else f"status_{sc_val}"
+
+                        if raw_err:
+                            # Redact credentials, keys, JWTs, auth headers, passwords, and URLs before tokenizing.
+                            sanitized = re.sub(r"[A-Za-z][A-Za-z0-9+.-]*://\S+", "url_redacted", raw_err)
+                            sanitized = re.sub(r"(?i)\bbearer\s+\S+", "auth_redacted", sanitized)
+                            sanitized = re.sub(
+                                r"(?:sb_(?:secret|publishable)_[A-Za-z0-9._-]*|eyJ[A-Za-z0-9._-]+)",
+                                "key_redacted",
+                                sanitized,
+                            )
+                            sanitized = re.sub(
+                                r"(?i)\b(?:password|passwd|apikey|api_key|authorization|token|secret)\s*[:=]\s*\S+",
+                                "cred_redacted",
+                                sanitized,
+                            )
+                            token = re.sub(r"[^A-Za-z0-9_.-]+", "_", sanitized)
+                            token = re.sub(r"_+", "_", token).strip("_")[:64].strip("_")
                             if token:
                                 safe_detail = f":{token}"
                 except Exception:
