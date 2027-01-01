@@ -523,6 +523,280 @@ class TestFM08AuditVerificationSecurity(unittest.TestCase):
         self.assertEqual(other_http.status_code, 200)
         self.assertNotEqual(other_http.json()["org_id"], org_id)
 
+    def test_07_postgresql_float_precision_loss_reproduction_and_canonical_timestamps(self):
+        from sqlalchemy.dialects import postgresql
+        from sqlalchemy.schema import CreateTable
+        from backend.app.db.models import OrganizationRecord
+        from backend.app.services.audit_service import (
+            _compute_audit_entry_hash,
+            canonical_audit_timestamp,
+        )
+
+        # 1) DDL compiles timestamp columns to 64-bit IEEE-754 FLOAT(53) on PostgreSQL
+        pg_log_ddl = str(CreateTable(AuditLogRecord.__table__).compile(dialect=postgresql.dialect()))
+        pg_cert_ddl = str(CreateTable(AuditCertificateRecord.__table__).compile(dialect=postgresql.dialect()))
+        self.assertIn("FLOAT(53)", pg_log_ddl)
+        self.assertIn("signed_at_timestamp FLOAT(53)", pg_cert_ddl)
+
+        # 2) Reproduce the exact PostgreSQL 15-significant-digit truncation defect for 6-decimal timestamps
+        raw_6dec = 1798784236.126634  # 16 significant digits (like production epoch timestamps)
+        pg_15_roundtrip = float(f"{raw_6dec:.15g}")
+        self.assertNotEqual(round(pg_15_roundtrip, 6), raw_6dec)
+        self.assertNotEqual(f"{pg_15_roundtrip:.6f}", f"{raw_6dec:.6f}")
+
+        # 3) Canonical millisecond timestamps remain 100% identical across PostgreSQL 15-digit round-tripping
+        db = self.test_db.SessionLocal()
+        org_pg = "org-fm08-pg-precision"
+        try:
+            if db.query(OrganizationRecord).filter(OrganizationRecord.id == org_pg).first() is None:
+                db.add(
+                    OrganizationRecord(
+                        id=org_pg,
+                        name="FM08 PG Precision Org",
+                        slug="fm08-pg-precision",
+                        is_active=True,
+                        created_at=time.time(),
+                    )
+                )
+                db.commit()
+
+            created_rows = []
+            for idx in range(25):
+                simulated_now = 1798784236.0 + idx * 0.137459
+                with patch("backend.app.services.audit_service.time.time", return_value=simulated_now):
+                    row = record_audit_event(
+                        db,
+                        org_pg,
+                        f"PG_EVENT_{idx}",
+                        "finding",
+                        f"f-{idx}",
+                        metadata={"step": idx},
+                    )
+                    self.assertIsNotNone(row)
+                    created_rows.append(row.id)
+
+            # Simulate PostgreSQL extra_float_digits=0 (15 significant decimal digits) on every stored row
+            for row in db.query(AuditLogRecord).filter(AuditLogRecord.org_id == org_pg).all():
+                row.timestamp = float(f"{float(row.timestamp):.15g}")
+            db.commit()
+
+            pg_chain = verify_org_audit_log_chain(db, org_pg)
+            self.assertTrue(pg_chain["verified"], pg_chain)
+            self.assertEqual(pg_chain["status"], "CHAIN_VERIFIED")
+            self.assertEqual(pg_chain["signed_records_checked"], 25)
+            self.assertEqual(pg_chain["tampered_record_ids"], [])
+            self.assertEqual(pg_chain["broken_chain_record_ids"], [])
+        finally:
+            db.close()
+
+        # 4) Verify /analyze + AuditCertificateRecord survives PostgreSQL 15-digit round-tripping
+        hdrs_pg, _ = create_authenticated_headers(self.client, org_name="FM08 PG Cert Org", role="ADMIN")
+        with patch("src.threat_intelligence.epss_client.EPSSClient.get_score", new=_mock_epss_score):
+            for idx in range(3):
+                simulated_now = 1798784300.0 + idx * 0.456789
+                with patch("backend.app.services.audit_service.time.time", return_value=simulated_now), patch(
+                    "backend.app.services.pqc_service.time.time", return_value=simulated_now
+                ):
+                    analysis = self._run_analyze(hdrs_pg, cve_id=f"CVE-2024-910{idx}")
+                cert = analysis["pqc_audit_certificate"]
+                self.assertEqual(cert["signed_at_timestamp"], canonical_audit_timestamp(simulated_now))
+
+                db = self.test_db.SessionLocal()
+                try:
+                    cert_rec = (
+                        db.query(AuditCertificateRecord)
+                        .filter(AuditCertificateRecord.id == cert["certificate_id"])
+                        .first()
+                    )
+                    cert_rec.signed_at_timestamp = float(f"{float(cert_rec.signed_at_timestamp):.15g}")
+                    db.commit()
+                finally:
+                    db.close()
+
+                ok_res = self.client.post(
+                    "/api/v1/verify-audit",
+                    headers=hdrs_pg,
+                    json={
+                        "canonical_report_hash": cert["canonical_report_hash"],
+                        "digital_signature": cert["digital_signature"],
+                        "cve_id": f"CVE-2024-910{idx}",
+                        "evaluation_id": cert["evaluation_id"],
+                        "report_payload": analysis,
+                        "verification_mode": "full_report",
+                    },
+                ).json()
+                self.assertTrue(ok_res["verified"], ok_res)
+                self.assertEqual(ok_res["status"], "INTEGRITY_VERIFIED")
+
+                # Confirm tampered payload and fabricated sig still fail strictly
+                tampered_pay = dict(analysis)
+                tampered_pay["ml_severity_prediction"] = dict(
+                    analysis["ml_severity_prediction"], predicted_severity="LOW"
+                )
+                tamper_res = self.client.post(
+                    "/api/v1/verify-audit",
+                    headers=hdrs_pg,
+                    json={
+                        "canonical_report_hash": cert["canonical_report_hash"],
+                        "digital_signature": cert["digital_signature"],
+                        "report_payload": tampered_pay,
+                        "verification_mode": "full_report",
+                    },
+                ).json()
+                self.assertFalse(tamper_res["verified"])
+                self.assertEqual(tamper_res["status"], "PAYLOAD_MISMATCH")
+
+                fake_res = self.client.post(
+                    "/api/v1/verify-audit",
+                    headers=hdrs_pg,
+                    json={
+                        "canonical_report_hash": "a" * 64,
+                        "digital_signature": f"HMAC-SHA512:v3:k1:{'b' * 128}",
+                        "verification_mode": "certificate_only",
+                    },
+                ).json()
+                self.assertFalse(fake_res["verified"])
+                self.assertEqual(fake_res["status"], "RECORD_NOT_FOUND")
+
+        # Sanity-check _compute_audit_entry_hash stays deterministic for canonical timestamps
+        self.assertEqual(
+            _compute_audit_entry_hash(
+                org_id="o1",
+                user_id="u1",
+                action="A",
+                resource_type="r",
+                resource_id="1",
+                cve_id=None,
+                asset_id=None,
+                ip_address=None,
+                metadata_json="{}",
+                timestamp=canonical_audit_timestamp(1798784236.126634),
+                prev_chain_hash="GENESIS",
+            ),
+            _compute_audit_entry_hash(
+                org_id="o1",
+                user_id="u1",
+                action="A",
+                resource_type="r",
+                resource_id="1",
+                cve_id=None,
+                asset_id=None,
+                ip_address=None,
+                metadata_json="{}",
+                timestamp=float(f"{canonical_audit_timestamp(1798784236.126634):.15g}"),
+                prev_chain_hash="GENESIS",
+            ),
+        )
+
+    @patch("src.threat_intelligence.epss_client.EPSSClient.get_score", new=_mock_epss_score)
+    def test_08_canonical_timestamps_preserve_historical_and_detect_millisecond_tamper(self):
+        from backend.app.core.config import resolve_runtime_audit_keys
+        from backend.app.db.models import OrganizationRecord
+        from backend.app.services.audit_service import _compute_audit_entry_hash, _compute_audit_log_hmac
+
+        # 1) Historical pre-fix 6-decimal SQLite audit log row remains valid
+        db = self.test_db.SessionLocal()
+        org_hist6 = "org-fm08-hist-6dec"
+        try:
+            if db.query(OrganizationRecord).filter(OrganizationRecord.id == org_hist6).first() is None:
+                db.add(
+                    OrganizationRecord(
+                        id=org_hist6,
+                        name="FM08 Hist 6Dec",
+                        slug="fm08-hist-6dec",
+                        is_active=True,
+                        created_at=time.time(),
+                    )
+                )
+                db.commit()
+
+            key_id, secret, _ = resolve_runtime_audit_keys()
+            hist_ts = 1700000123.456789
+            meta_str = '{"legacy_6dec": true}'
+            eh = _compute_audit_entry_hash(
+                org_id=org_hist6,
+                user_id=None,
+                action="HIST_6DEC",
+                resource_type="system",
+                resource_id="h6",
+                cve_id=None,
+                asset_id=None,
+                ip_address=None,
+                metadata_json=meta_str,
+                timestamp=hist_ts,
+                prev_chain_hash="GENESIS",
+            )
+            rh = _compute_audit_log_hmac(secret, key_id, "GENESIS", eh)
+            db.add(
+                AuditLogRecord(
+                    org_id=org_hist6,
+                    action="HIST_6DEC",
+                    resource_type="system",
+                    resource_id="h6",
+                    metadata_json=meta_str,
+                    event_type="HIST_6DEC",
+                    details_json=json.dumps(
+                        {
+                            "metadata": {"legacy_6dec": True},
+                            "integrity": {
+                                "version": 2,
+                                "alg": "HMAC-SHA512",
+                                "key_id": key_id,
+                                "prev_chain_hash": "GENESIS",
+                                "entry_hash": eh,
+                                "hmac": rh,
+                            },
+                        }
+                    ),
+                    timestamp=hist_ts,
+                )
+            )
+            db.commit()
+
+            # Appending a new millisecond-precision row on top verifies cleanly
+            new_row = record_audit_event(db, org_hist6, "NEW_EVENT", "system", "n1")
+            res_ok = verify_org_audit_log_chain(db, org_hist6)
+            self.assertTrue(res_ok["verified"], res_ok)
+            self.assertEqual(res_ok["signed_records_checked"], 2)
+
+            # Tampering new_row.timestamp by just 1ms (0.001s) must be caught
+            new_row.timestamp = round(float(new_row.timestamp) + 0.001, 3)
+            db.commit()
+            res_tamper = verify_org_audit_log_chain(db, org_hist6)
+            self.assertFalse(res_tamper["verified"])
+            self.assertEqual(res_tamper["status"], "TAMPER_DETECTED")
+            self.assertIn(new_row.id, res_tamper["tampered_record_ids"])
+        finally:
+            db.close()
+
+        # 2) Tampering AuditCertificateRecord.signed_at_timestamp by 1ms fails with TAMPER_DETECTED
+        hdrs, _ = create_authenticated_headers(self.client, org_name="FM08 Cert MS Tamper", role="ADMIN")
+        analysis = self._run_analyze(hdrs, cve_id="CVE-2024-9201")
+        cert = analysis["pqc_audit_certificate"]
+
+        db = self.test_db.SessionLocal()
+        try:
+            cert_rec = (
+                db.query(AuditCertificateRecord)
+                .filter(AuditCertificateRecord.id == cert["certificate_id"])
+                .first()
+            )
+            cert_rec.signed_at_timestamp = round(float(cert_rec.signed_at_timestamp) + 0.001, 3)
+            db.commit()
+        finally:
+            db.close()
+
+        r_cert_tamper = self.client.post(
+            "/api/v1/verify-audit",
+            headers=hdrs,
+            json={
+                "canonical_report_hash": cert["canonical_report_hash"],
+                "digital_signature": cert["digital_signature"],
+            },
+        ).json()
+        self.assertFalse(r_cert_tamper["verified"])
+        self.assertEqual(r_cert_tamper["status"], "TAMPER_DETECTED")
+
 
 if __name__ == "__main__":
     unittest.main()

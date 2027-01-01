@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.config import resolve_runtime_audit_keys
 from backend.app.db.models import AuditCertificateRecord, RiskEvaluationRecord
+from backend.app.services.audit_service import canonical_audit_timestamp
 
 CANONICALIZATION_VERSION_JCS = "rfc8785-jcs-v1"
 CANONICALIZATION_VERSION_LEGACY = "legacy-json-v1"
@@ -224,7 +225,7 @@ class PQCSubsystem:
             canonicalization_version=canon_ver,
         )
         cve_id = str(analysis_result.get("cve_id") or "UNKNOWN").strip().upper()
-        signed_ts = round(float(signed_at if signed_at is not None else time.time()), 6)
+        signed_ts = canonical_audit_timestamp(signed_at)
 
         if org_id and evaluation_id is not None:
             mac_msg = self._build_org_eval_v3_mac_message(

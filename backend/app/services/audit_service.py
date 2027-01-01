@@ -48,6 +48,19 @@ def sanitize_audit_metadata(obj: Any) -> Any:
     return obj
 
 
+def canonical_audit_timestamp(raw_ts: Optional[float] = None) -> float:
+    """
+    Returns a canonical millisecond-precision Unix epoch timestamp (`round(x, 3)`).
+
+    Using 3 fractional digits bounds epoch values to <=13 significant decimal digits
+    (through year 2286), preventing PostgreSQL `FLOAT` 15-significant-digit
+    formatting (`extra_float_digits=0` / poolers) from truncating the timestamp
+    between signing, storage, and cryptographic verification.
+    """
+    val = time.time() if raw_ts is None else float(raw_ts)
+    return round(val, 3)
+
+
 def _compute_audit_entry_hash(
     *,
     org_id: Optional[str],
@@ -131,7 +144,7 @@ def record_audit_event(
 
     safe_meta = sanitize_audit_metadata(metadata or {})
     meta_str = json.dumps(safe_meta, sort_keys=True, default=str)
-    ts = round(time.time(), 6)
+    ts = canonical_audit_timestamp()
 
     key_id, secret, _ = resolve_runtime_audit_keys()
     prev_chain_hash = _extract_prev_chain_hash(db, org_id)

@@ -489,10 +489,10 @@ class AuditCertificateRecord(Base):
     key_id = Column(String(64), nullable=False)
     algorithm = Column(String(128), nullable=False)
     canonicalization_version = Column(String(32), nullable=False, default="rfc8785-jcs-v1")
-    signed_at_timestamp = Column(Float, nullable=False)
+    signed_at_timestamp = Column(Float(precision=53), nullable=False)
     is_post_quantum_signature = Column(Boolean, default=False, nullable=False)
     status = Column(String(32), default="VALID_AUDIT_CERTIFICATE", nullable=False)
-    created_at = Column(Float, default=time.time, nullable=False)
+    created_at = Column(Float(precision=53), default=time.time, nullable=False)
 
     __table_args__ = (
         UniqueConstraint("org_id", "canonical_report_hash", "evaluation_id", name="uq_audit_cert_org_hash_eval"),
@@ -516,7 +516,7 @@ class AuditLogRecord(Base):
     cve_id = Column(String(50), nullable=True)
     asset_id = Column(String(100), nullable=True)
     details_json = Column(Text, nullable=True)
-    timestamp = Column(Float, default=time.time, index=True)
+    timestamp = Column(Float(precision=53), default=time.time, index=True)
 
     organization = relationship("OrganizationRecord", back_populates="audit_logs")
 
