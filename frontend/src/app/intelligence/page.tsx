@@ -8,6 +8,7 @@ import {
   ApiError,
   fetchThreatIntelOverview,
   fetchThreatIntelligence,
+  syncKevCatalog,
 } from '@/lib/api';
 import { ThreatIntelOverviewResponse, ThreatIntelligenceData } from '@/types/api';
 import { getSeverityBadgeBg } from '@/lib/utils';
@@ -15,10 +16,14 @@ import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
 import { useAuth } from '@/components/auth/AuthProvider';
 
 export default function IntelligencePage() {
-  const { authStatus } = useAuth();
+  const { authStatus, user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
   const [overview, setOverview] = useState<ThreatIntelOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ msg: string; status?: number } | null>(null);
+  const [kevSyncing, setKevSyncing] = useState(false);
+  const [kevSyncMessage, setKevSyncMessage] = useState<string | null>(null);
+  const [kevSyncError, setKevSyncError] = useState<string | null>(null);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [sevFilter, setSevFilter] = useState('ALL');
@@ -57,6 +62,33 @@ export default function IntelligencePage() {
       active = false;
     };
   }, [authStatus, loadOverview]);
+
+  async function handleKevSync() {
+    if (!isAdmin || kevSyncing) return;
+    setKevSyncing(true);
+    setKevSyncMessage(null);
+    setKevSyncError(null);
+    try {
+      const res = await syncKevCatalog();
+      const count = res.kev_summary?.total_records ?? res.kev_summary?.total_vulnerabilities ?? 0;
+      if (res.synced) {
+        setKevSyncMessage(`CISA KEV catalog synchronized (${count} entries loaded).`);
+      } else if (res.skipped && res.reason === 'SYNC_IN_PROGRESS') {
+        setKevSyncMessage('CISA KEV synchronization is already in progress on another worker.');
+      } else if (res.preserved_existing_catalog) {
+        setKevSyncError(
+          `Sync failed (${res.error || 'UPSTREAM_UNAVAILABLE'}); retained existing catalog (${count} entries).`
+        );
+      } else {
+        setKevSyncError(`CISA KEV synchronization failed (${res.error || 'UPSTREAM_UNAVAILABLE'}).`);
+      }
+      await loadOverview().catch(() => undefined);
+    } catch (err: unknown) {
+      setKevSyncError(err instanceof Error ? err.message : 'CISA KEV synchronization failed.');
+    } finally {
+      setKevSyncing(false);
+    }
+  }
 
   async function handleLiveLookup(e: React.FormEvent) {
     e.preventDefault();
@@ -108,16 +140,40 @@ export default function IntelligencePage() {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={loadOverview}
-            disabled={loading}
-            className="px-4 py-2 rounded-lg bg-[#111111] text-[#F7F4EC] font-mono-code font-bold text-xs hover:bg-[#282828] transition-all flex items-center gap-2 disabled:opacity-50 w-fit"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 text-[#B89A5A] ${loading ? 'animate-spin' : ''}`} />
-            <span>Refresh Feed Status</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={handleKevSync}
+                disabled={kevSyncing || loading}
+                className="px-4 py-2 rounded-lg border border-[#B89A5A] bg-[#F7F4EC] text-[#111111] font-mono-code font-bold text-xs hover:bg-[#EFE9DA] transition-all flex items-center gap-2 disabled:opacity-50 w-fit"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-[#8A6D2B] ${kevSyncing ? 'animate-spin' : ''}`} />
+                <span>{kevSyncing ? 'Syncing CISA KEV...' : 'Sync CISA KEV'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={loadOverview}
+              disabled={loading || kevSyncing}
+              className="px-4 py-2 rounded-lg bg-[#111111] text-[#F7F4EC] font-mono-code font-bold text-xs hover:bg-[#282828] transition-all flex items-center gap-2 disabled:opacity-50 w-fit"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-[#B89A5A] ${loading ? 'animate-spin' : ''}`} />
+              <span>Refresh Feed Status</span>
+            </button>
+          </div>
         </div>
+
+        {kevSyncMessage && (
+          <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-mono-code text-[#18794E]">
+            {kevSyncMessage}
+          </div>
+        )}
+        {kevSyncError && (
+          <div className="p-3 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs font-mono-code text-[#991B1B]">
+            {kevSyncError}
+          </div>
+        )}
 
         {error && (
           <AuthOrErrorBanner error={error.msg} status={error.status} onRetry={loadOverview} />

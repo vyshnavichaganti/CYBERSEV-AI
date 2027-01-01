@@ -10,9 +10,10 @@ from backend.app.core.config import settings
 from backend.app.db.models import ThreatIntelRecord, VulnerabilityRecord
 from backend.app.db.session import get_db
 from backend.app.dependencies.model import get_inference_pipeline
+from backend.app.services.kev_sync_service import hydrate_kev_client_from_db
 from backend.app.services.object_storage import object_storage
 from backend.app.services.upload_security import UPLOAD_BASE_DIR
-from src.threat_intelligence.kev_client import CATALOG_PATH as KEV_CATALOG_PATH, get_kev_client
+from src.threat_intelligence.kev_client import CATALOG_PATH as KEV_CATALOG_PATH, KEVClient, get_kev_client
 
 router = APIRouter()
 
@@ -62,6 +63,8 @@ async def get_system_readiness(db: Session = Depends(get_db)):
                 kev_client = get_kev_client()
             if kev_client is not None:
                 inner_kev = getattr(kev_client, "_client", None) or kev_client
+                if isinstance(inner_kev, KEVClient) and not inner_kev.is_loaded:
+                    hydrate_kev_client_from_db(db, kev_client=inner_kev, write_local_cache=False)
                 summary = inner_kev.get_summary() if hasattr(inner_kev, "get_summary") else {}
                 details["threat_intelligence"] = {
                     "kev_loaded": bool(summary.get("is_loaded", getattr(inner_kev, "is_loaded", False))),

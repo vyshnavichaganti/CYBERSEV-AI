@@ -55,6 +55,7 @@ import {
   AuditLogEntry,
   PersistedDecisionRecord,
   ThreatIntelOverviewResponse,
+  KevSyncResponse,
 } from '@/types/api';
 
 export class ApiError extends Error {
@@ -587,6 +588,19 @@ export async function fetchThreatIntelOverview(): Promise<ThreatIntelOverviewRes
     '/threat-intelligence/overview',
     { cache: 'no-store', headers: buildHeaders(false) },
     'Threat Intelligence overview failed'
+  );
+}
+
+export async function syncKevCatalog(): Promise<KevSyncResponse> {
+  return requestJson<KevSyncResponse>(
+    '/threat-intelligence/kev/sync',
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: buildHeaders(true),
+    },
+    'CISA KEV synchronization failed',
+    30000
   );
 }
 

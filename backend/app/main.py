@@ -1,3 +1,4 @@
+import asyncio
 import os
 import sys
 from contextlib import asynccontextmanager
@@ -14,6 +15,7 @@ from backend.app.core.exceptions import (
     generic_exception_handler,
 )
 from backend.app.db.init_db import init_database
+from backend.app.services.kev_sync_service import sync_kev_if_due
 from backend.app.middleware.security_headers import SecurityHeadersMiddleware
 from backend.app.middleware.request_logging import RequestLoggingMiddleware
 from backend.app.middleware.rate_limit import RateLimitMiddleware, TrustedHostValidationMiddleware
@@ -45,12 +47,44 @@ from backend.app.api.routes import (
 )
 
 
+async def _kev_scheduler_loop(stop_event: asyncio.Event) -> None:
+    """Runs periodic CISA KEV sync when enabled; cross-worker locking prevents duplicate syncs."""
+    interval_seconds = max(1, int(settings.KEV_SYNC_INTERVAL_HOURS)) * 3600
+    try:
+        await asyncio.to_thread(sync_kev_if_due)
+    except Exception:
+        pass
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval_seconds)
+        except asyncio.TimeoutError:
+            try:
+                await asyncio.to_thread(sync_kev_if_due)
+            except Exception:
+                pass
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Reliable idempotent database initialization on startup (skip if tests manage DB)
-    if os.getenv("CYBERSEV_SKIP_STARTUP_INIT", "").lower() not in ("1", "true", "yes"):
+    skip_init = os.getenv("CYBERSEV_SKIP_STARTUP_INIT", "").lower() in ("1", "true", "yes")
+    if not skip_init:
         init_database()
-    yield
+
+    stop_event: asyncio.Event | None = None
+    kev_task: asyncio.Task | None = None
+    if not skip_init and settings.KEV_AUTO_SYNC_ENABLED:
+        stop_event = asyncio.Event()
+        kev_task = asyncio.create_task(_kev_scheduler_loop(stop_event))
+
+    try:
+        yield
+    finally:
+        if stop_event is not None:
+            stop_event.set()
+        if kev_task is not None:
+            kev_task.cancel()
+            await asyncio.gather(kev_task, return_exceptions=True)
 
 
 app = FastAPI(

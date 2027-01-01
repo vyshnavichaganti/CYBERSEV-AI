@@ -44,6 +44,12 @@ services:
         value: /var/data/cybersev/threat_intel/cisa_kev.json
       - key: EPSS_CACHE_PATH
         value: /var/data/cybersev/threat_intel/epss_cache.json
+      - key: KEV_AUTO_SYNC_ENABLED
+        value: "true"
+      - key: KEV_SYNC_INTERVAL_HOURS
+        value: "12"
+      - key: KEV_SYNC_MAX_AGE_DAYS
+        value: "3"
       # Keep authentication and mutation limits peer-based; read limits are scoped by verified user and API category.
       - key: RATE_LIMIT_BACKEND
         value: memory

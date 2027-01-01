@@ -1180,3 +1180,30 @@ export interface ThreatIntelOverviewResponse {
   org_kev_findings_count: number;
   total_cached_intel_records: number;
 }
+
+export interface KevSummaryStatus {
+  is_loaded?: boolean;
+  loaded?: boolean;
+  total_records?: number;
+  total_vulnerabilities?: number;
+  catalog_version?: string | null;
+  date_released?: string | null;
+  catalog_released_at?: string | null;
+  catalog_date_status?: string | null;
+  catalog_is_stale?: boolean;
+  last_synced_at?: string | null;
+  sync_is_stale?: boolean;
+  sync_freshness_status?: string | null;
+  sync_status?: string | null;
+  last_sync_error?: string | null;
+  is_stale?: boolean;
+}
+
+export interface KevSyncResponse {
+  synced: boolean;
+  skipped?: boolean;
+  reason?: string | null;
+  preserved_existing_catalog?: boolean;
+  error?: string | null;
+  kev_summary: KevSummaryStatus;
+}

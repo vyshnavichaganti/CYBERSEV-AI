@@ -101,6 +101,10 @@ def init_database(
             db.add(default_org)
             db.commit()
 
+        from backend.app.services.kev_sync_service import hydrate_kev_client_from_db
+
+        hydrate_kev_client_from_db(db, write_local_cache=True)
+
         if not seed_demo_data:
             return
 

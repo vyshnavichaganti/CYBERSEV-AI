@@ -27,10 +27,65 @@ def resolve_kev_cache_path(explicit_path: Optional[str] = None) -> str:
     return CATALOG_PATH
 CLOCK_SKEW_TOLERANCE_SECONDS = 300.0
 _DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_CVE_ID_RE = re.compile(r"^CVE-\d{4}-\d{4,}$")
 
 _KEV_SINGLETON_LOCK = threading.Lock()
 _KEV_CLIENT_INSTANCE: Optional["KEVClient"] = None
 _KEV_CLIENT_OVERRIDE: Optional["KEVClient"] = None
+
+
+def _reject_non_finite_json(val: str) -> None:
+    raise ValueError(f"Non-finite JSON constant '{val}' is not allowed.")
+
+
+def validate_kev_catalog_payload(
+    payload: Any,
+) -> Tuple[Dict[str, Any], Dict[str, Dict[str, Any]]]:
+    """
+    Strictly validates an upstream CISA KEV catalog payload and builds normalized entries.
+    Raises ValueError('INVALID_CATALOG_PAYLOAD') when structure or entries are invalid/empty.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("INVALID_CATALOG_PAYLOAD")
+    vulns = payload.get("vulnerabilities")
+    if not isinstance(vulns, list) or len(vulns) == 0:
+        raise ValueError("INVALID_CATALOG_PAYLOAD")
+
+    entries_map: Dict[str, Dict[str, Any]] = {}
+    for item in vulns:
+        if not isinstance(item, dict):
+            continue
+        cve_id = str(item.get("cveID") or "").strip().upper()
+        if not _CVE_ID_RE.fullmatch(cve_id):
+            continue
+        entries_map[cve_id] = {
+            "cve_id": cve_id,
+            "is_kev": True,
+            "vendor": str(item.get("vendorProject") or "Unknown")[:200],
+            "product": str(item.get("product") or "Unknown")[:200],
+            "vulnerability_name": str(item.get("vulnerabilityName") or "")[:500],
+            "date_added": str(item.get("dateAdded") or "")[:50],
+            "due_date": str(item.get("dueDate") or "")[:50],
+            "known_ransomware_campaign_use": str(
+                item.get("knownRansomwareCampaignUse") or "Unknown"
+            )[:64],
+            "required_action": str(item.get("requiredAction") or ""),
+            "notes": str(item.get("notes") or ""),
+            "source": "CISA_KEV_CATALOG",
+            "status": "KNOWN_EXPLOITED",
+            "is_live_data": False,
+        }
+
+    if not entries_map:
+        raise ValueError("INVALID_CATALOG_PAYLOAD")
+
+    meta = {
+        "title": str(payload.get("title") or "CISA Known Exploited Vulnerabilities")[:255],
+        "catalog_version": str(payload.get("catalogVersion") or "")[:64],
+        "date_released": payload.get("dateReleased"),
+        "count": len(entries_map),
+    }
+    return meta, entries_map
 
 
 def _parse_utc_timestamp(
@@ -127,6 +182,8 @@ class KEVClient:
         self.sync_freshness_status: str = "UNSYNCED"
         self._raw_date_released: Any = None
         self._has_raw_date_released: bool = False
+        self._db_hydrated: bool = False
+        self._db_synced_at_raw: Optional[str] = None
         self._last_loaded_mtime_ns: Optional[int] = None
         self._last_loaded_sync_meta_mtime_ns: Optional[int] = None
 
@@ -217,7 +274,8 @@ class KEVClient:
         """
         with self._lock:
             ref_now = now_dt if now_dt is not None else datetime.now(timezone.utc)
-            if not os.path.exists(self.catalog_path):
+            disk_exists = os.path.exists(self.catalog_path)
+            if not disk_exists and not self._db_hydrated:
                 self.catalog_released_at = None
                 self.catalog_age_seconds = None
                 self.catalog_date_status = "UNAVAILABLE"
@@ -238,6 +296,8 @@ class KEVClient:
                 raw_date_released = catalog_data.get("dateReleased")
                 self._raw_date_released = raw_date_released
                 self._has_raw_date_released = True
+            elif not disk_exists and self._db_hydrated:
+                raw_date_released = self._raw_date_released
             else:
                 disk_changed = False
                 try:
@@ -283,8 +343,13 @@ class KEVClient:
                     or rel_age >= self.max_age_seconds
                 )
 
-            sync_meta = self._read_sync_meta()
-            raw_synced_at = sync_meta.get("last_synced_at")
+            if self._db_hydrated and not os.path.exists(self.sync_meta_path):
+                raw_synced_at = self._db_synced_at_raw
+            else:
+                sync_meta = self._read_sync_meta()
+                raw_synced_at = sync_meta.get("last_synced_at")
+                if raw_synced_at is None and self._db_hydrated:
+                    raw_synced_at = self._db_synced_at_raw
             if raw_synced_at is None or (isinstance(raw_synced_at, str) and not raw_synced_at.strip()):
                 self.last_synced_at = None
                 self.sync_age_seconds = None
@@ -314,49 +379,36 @@ class KEVClient:
             self._sync_metadata_freshness_fields()
             return self.catalog_age_seconds
 
-    def sync_catalog(self, force: bool = False, timeout_seconds: float = 15.0) -> bool:
+    def fetch_and_validate_catalog(
+        self,
+        timeout_seconds: float = 15.0,
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[str], Optional[str]]:
         """
-        Synchronizes local catalog with CISA upstream feed using exponential backoff retries.
-        Downloads only if missing, forced, or either catalog release age or sync age exceeds max_age_days.
-        """
-        with self._lock:
-            self._compute_staleness()
-            if (
-                os.path.exists(self.catalog_path)
-                and not force
-                and not self.catalog_is_stale
-                and not self.sync_is_stale
-            ):
-                self._load_catalog()
-                self.last_sync_status = "CACHED_FRESH"
-                self.last_sync_error = None
-                self._sync_metadata_freshness_fields()
-                return True
+        Fetches and strictly validates the upstream CISA KEV catalog without modifying
+        in-memory state, disk cache, or database records.
 
-        last_err = None
+        Returns `(payload, raw_text, error_code)`.
+        """
+        last_err: Optional[str] = None
         client = self._get_http_client(timeout_seconds=timeout_seconds)
         for attempt in range(self.max_retries + 1):
             try:
                 resp = client.get(self.catalog_url, timeout=timeout_seconds)
                 if resp.status_code == 200:
-                    payload = resp.json()
-                    if isinstance(payload, dict) and "vulnerabilities" in payload:
-                        raw_text = getattr(resp, "text", None) or json.dumps(payload)
-                        synced_iso = datetime.now(timezone.utc).isoformat()
-                        with get_path_lock(self.catalog_path):
-                            atomic_write_text(self.catalog_path, raw_text, encoding="utf-8")
-                        self._write_sync_meta(
-                            last_synced_at=synced_iso,
-                            last_sync_status="SYNCED_LIVE",
-                            catalog_version=str(payload.get("catalogVersion", "")),
-                            catalog_date_released=payload.get("dateReleased"),
-                        )
-                        with self._lock:
-                            self.last_sync_error = None
-                            self.last_sync_status = "SYNCED_LIVE"
-                            self._load_catalog()
-                        return True
-                    last_err = "INVALID_CATALOG_PAYLOAD"
+                    raw_text = getattr(resp, "text", None)
+                    if isinstance(raw_text, str) and raw_text.strip():
+                        try:
+                            payload = json.loads(raw_text, parse_constant=_reject_non_finite_json)
+                        except ValueError:
+                            payload = None
+                    else:
+                        payload = resp.json()
+                        raw_text = json.dumps(payload)
+                    try:
+                        validate_kev_catalog_payload(payload)
+                        return payload, raw_text, None
+                    except ValueError:
+                        last_err = "INVALID_CATALOG_PAYLOAD"
                 else:
                     last_err = f"HTTP_{resp.status_code}"
             except Exception as exc:
@@ -365,11 +417,183 @@ class KEVClient:
             if attempt < self.max_retries:
                 time.sleep(min(self.backoff_base_seconds * (2 ** attempt), 4.0))
 
+        return None, None, last_err or "SYNC_FAILED"
+
+    def load_from_db_records(
+        self,
+        entries: Any,
+        sync_state: Dict[str, Any],
+        *,
+        raw_catalog_text: Optional[str] = None,
+        write_local_cache: bool = True,
+    ) -> None:
+        """Hydrates KEVClient memory (and optionally local JSON cache) from durable DB records."""
+        new_map: Dict[str, Dict[str, Any]] = {}
+        for item in entries:
+            cve_id = str(item.get("cve_id") or "").strip().upper()
+            if not cve_id:
+                continue
+            new_map[cve_id] = {
+                "cve_id": cve_id,
+                "is_kev": True,
+                "vendor": str(item.get("vendor") or "Unknown"),
+                "product": str(item.get("product") or "Unknown"),
+                "vulnerability_name": str(item.get("vulnerability_name") or ""),
+                "date_added": item.get("date_added") or "",
+                "due_date": item.get("due_date") or "",
+                "known_ransomware_campaign_use": str(
+                    item.get("known_ransomware_campaign_use") or "Unknown"
+                ),
+                "required_action": item.get("required_action") or "",
+                "notes": item.get("notes") or "",
+                "source": "CISA_KEV_CATALOG",
+                "status": "KNOWN_EXPLOITED",
+                "is_live_data": False,
+            }
+
+        date_released = sync_state.get("date_released")
+        last_synced_at = sync_state.get("last_synced_at")
+        sync_status = str(sync_state.get("sync_status") or ("SYNCED_LIVE" if new_map else "UNINITIALIZED"))
+        last_sync_error = sync_state.get("last_sync_error")
+        catalog_version = str(sync_state.get("catalog_version") or "")
+        catalog_title = str(sync_state.get("catalog_title") or "CISA Known Exploited Vulnerabilities")
+
+        with self._lock:
+            self._kev_map = new_map
+            self.is_loaded = len(new_map) > 0
+            self._db_hydrated = self.is_loaded
+            self._raw_date_released = date_released
+            self._has_raw_date_released = date_released is not None
+            self._db_synced_at_raw = last_synced_at
+            self.last_sync_status = sync_status
+            self.last_sync_error = last_sync_error
+
+            if write_local_cache and self.is_loaded:
+                try:
+                    cache_text = raw_catalog_text
+                    if not cache_text:
+                        cache_payload = {
+                            "title": catalog_title,
+                            "catalogVersion": catalog_version,
+                            "dateReleased": date_released,
+                            "count": len(new_map),
+                            "vulnerabilities": [
+                                {
+                                    "cveID": v["cve_id"],
+                                    "vendorProject": v["vendor"],
+                                    "product": v["product"],
+                                    "vulnerabilityName": v["vulnerability_name"],
+                                    "dateAdded": v["date_added"],
+                                    "dueDate": v["due_date"],
+                                    "knownRansomwareCampaignUse": v["known_ransomware_campaign_use"],
+                                    "requiredAction": v["required_action"],
+                                    "notes": v["notes"],
+                                }
+                                for v in new_map.values()
+                            ],
+                        }
+                        cache_text = json.dumps(cache_payload)
+                    with get_path_lock(self.catalog_path):
+                        atomic_write_text(self.catalog_path, cache_text, encoding="utf-8")
+                        self._last_loaded_mtime_ns = os.stat(self.catalog_path).st_mtime_ns
+                    if last_synced_at:
+                        self._write_sync_meta(
+                            last_synced_at=last_synced_at,
+                            last_sync_status=sync_status,
+                            catalog_version=catalog_version,
+                            catalog_date_released=date_released,
+                        )
+                except OSError:
+                    # Local disk is only a cache when backed by DB; proceed with in-memory hydration.
+                    pass
+
+            age = self._compute_staleness(
+                catalog_data={"dateReleased": date_released} if self.is_loaded else None
+            )
+            if self.is_loaded:
+                self._metadata = {
+                    "title": catalog_title,
+                    "catalog_version": catalog_version,
+                    "date_released": date_released or "",
+                    "catalog_released_at": self.catalog_released_at,
+                    "catalog_date_status": self.catalog_date_status,
+                    "catalog_age_seconds": round(age, 2) if age is not None else None,
+                    "catalog_is_stale": self.catalog_is_stale,
+                    "total_vulnerabilities": len(new_map),
+                    "catalog_file": self.catalog_path,
+                    "last_synced_at": self.last_synced_at,
+                    "sync_age_seconds": (
+                        round(self.sync_age_seconds, 2)
+                        if self.sync_age_seconds is not None
+                        else None
+                    ),
+                    "sync_is_stale": self.sync_is_stale,
+                    "sync_freshness_status": self.sync_freshness_status,
+                    "sync_status": self.last_sync_status,
+                    "last_sync_error": self.last_sync_error,
+                    "is_stale": self.is_stale,
+                }
+                for entry in self._kev_map.values():
+                    entry.update(
+                        {
+                            "is_stale": self.is_stale,
+                            "catalog_is_stale": self.catalog_is_stale,
+                            "sync_is_stale": self.sync_is_stale,
+                            "catalog_released_at": self.catalog_released_at,
+                            "catalog_date_status": self.catalog_date_status,
+                            "catalog_last_synced_at": self.last_synced_at,
+                        }
+                    )
+            else:
+                self._metadata = {}
+
+    def sync_catalog(self, force: bool = False, timeout_seconds: float = 15.0) -> bool:
+        """
+        Synchronizes local catalog with CISA upstream feed using exponential backoff retries.
+        Downloads only if missing, forced, or either catalog release age or sync age exceeds max_age_days.
+        """
+        with self._lock:
+            self._compute_staleness()
+            if (
+                (os.path.exists(self.catalog_path) or self._db_hydrated)
+                and not force
+                and not self.catalog_is_stale
+                and not self.sync_is_stale
+            ):
+                if os.path.exists(self.catalog_path):
+                    self._load_catalog()
+                self.last_sync_status = "CACHED_FRESH"
+                self.last_sync_error = None
+                self._sync_metadata_freshness_fields()
+                return True
+
+        payload, raw_text, last_err = self.fetch_and_validate_catalog(timeout_seconds=timeout_seconds)
+        if payload is not None and raw_text is not None:
+            synced_iso = datetime.now(timezone.utc).isoformat()
+            with get_path_lock(self.catalog_path):
+                atomic_write_text(self.catalog_path, raw_text, encoding="utf-8")
+            self._write_sync_meta(
+                last_synced_at=synced_iso,
+                last_sync_status="SYNCED_LIVE",
+                catalog_version=str(payload.get("catalogVersion", "")),
+                catalog_date_released=payload.get("dateReleased"),
+            )
+            with self._lock:
+                self._db_hydrated = False
+                self.last_sync_error = None
+                self.last_sync_status = "SYNCED_LIVE"
+                self._load_catalog()
+            return True
+
         # Fall back to existing catalog if download fails without faking a new sync timestamp
         with self._lock:
             self.last_sync_error = last_err
             if os.path.exists(self.catalog_path):
                 self._load_catalog()
+                self.last_sync_status = f"STALE_CACHE_FALLBACK ({last_err})"
+                self._sync_metadata_freshness_fields()
+                return True
+            if self._db_hydrated and self.is_loaded:
                 self.last_sync_status = f"STALE_CACHE_FALLBACK ({last_err})"
                 self._sync_metadata_freshness_fields()
                 return True
@@ -381,7 +605,7 @@ class KEVClient:
 
     def _reload_if_disk_changed(self) -> None:
         if not os.path.exists(self.catalog_path):
-            if self.is_loaded:
+            if self.is_loaded and not self._db_hydrated:
                 self._load_catalog()
             return
         try:

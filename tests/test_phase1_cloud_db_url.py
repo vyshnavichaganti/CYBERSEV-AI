@@ -171,7 +171,7 @@ class TestPhase1PostgreSQLURLNormalization(unittest.TestCase):
             row = conn.execute("SELECT epss_score FROM threat_intel WHERE cve_id='CVE-2026-88888'").fetchone()
             conn.close()
 
-            self.assertEqual(ver, "0009_fm14_remove_epss_server_default")
+            self.assertEqual(ver, "0010_cisa_kev_catalog")
             epss_col = next(c for c in cols if c[1] == "epss_score")
             self.assertEqual(epss_col[3], 0)
             self.assertIsNone(epss_col[4])
@@ -349,7 +349,7 @@ class TestPhase1PostgreSQLURLNormalization(unittest.TestCase):
             tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
             conn.close()
 
-            self.assertEqual(ver, "0009_fm14_remove_epss_server_default")
+            self.assertEqual(ver, "0010_cisa_kev_catalog")
             self.assertIn("organizations", tables)
             self.assertIn("findings", tables)
             self.assertIn("audit_certificates", tables)

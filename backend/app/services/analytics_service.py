@@ -221,8 +221,13 @@ def _collect_data_freshness(db: Session, org_id: str) -> Dict[str, Any]:
     kev_loaded = False
     kev_sync_status = "UNINITIALIZED"
     try:
-        from src.threat_intelligence.kev_client import get_kev_client
-        kev_summary = get_kev_client().get_summary()
+        from backend.app.services.kev_sync_service import hydrate_kev_client_from_db
+        from src.threat_intelligence.kev_client import KEVClient, get_kev_client
+
+        kev_client = get_kev_client()
+        if isinstance(kev_client, KEVClient) and not kev_client.is_loaded:
+            hydrate_kev_client_from_db(db, kev_client=kev_client, write_local_cache=False)
+        kev_summary = kev_client.get_summary()
         kev_synced_at = kev_summary.get("last_synced_at")
         kev_catalog_released_at = kev_summary.get("catalog_released_at")
         kev_loaded = bool(kev_summary.get("is_loaded", False))

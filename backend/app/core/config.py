@@ -248,6 +248,9 @@ class Settings(BaseModel):
         "CISA_KEV_CATALOG_URL",
         "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
     )
+    KEV_AUTO_SYNC_ENABLED: bool = _env_bool("KEV_AUTO_SYNC_ENABLED", False)
+    KEV_SYNC_INTERVAL_HOURS: int = int(os.getenv("KEV_SYNC_INTERVAL_HOURS", "12"))
+    KEV_SYNC_MAX_AGE_DAYS: int = int(os.getenv("KEV_SYNC_MAX_AGE_DAYS", "3"))
 
     MAX_DESCRIPTION_LENGTH: int = 5000
     MIN_DESCRIPTION_LENGTH: int = 5
@@ -311,6 +314,9 @@ class Settings(BaseModel):
             SUPABASE_STORAGE_TIMEOUT_SECONDS=float(
                 os.getenv("SUPABASE_STORAGE_TIMEOUT_SECONDS", "15.0")
             ),
+            KEV_AUTO_SYNC_ENABLED=_env_bool("KEV_AUTO_SYNC_ENABLED", False),
+            KEV_SYNC_INTERVAL_HOURS=max(1, int(os.getenv("KEV_SYNC_INTERVAL_HOURS", "12"))),
+            KEV_SYNC_MAX_AGE_DAYS=max(1, int(os.getenv("KEV_SYNC_MAX_AGE_DAYS", "3"))),
         )
 
     def get_audit_keyring(self) -> Dict[str, str]:

@@ -743,3 +743,34 @@ class GeneratedReportRecord(Base):
     __table_args__ = (
         Index("idx_gen_reports_org_created", "org_id", "created_at"),
     )
+
+
+class KEVCatalogEntryRecord(Base):
+    __tablename__ = "kev_catalog_entries"
+
+    cve_id = Column(String(50), primary_key=True)
+    vendor = Column(String(200), nullable=False, default="Unknown")
+    product = Column(String(200), nullable=False, default="Unknown")
+    vulnerability_name = Column(String(500), nullable=False, default="")
+    date_added = Column(String(50), nullable=True)
+    due_date = Column(String(50), nullable=True)
+    known_ransomware_campaign_use = Column(String(64), nullable=False, default="Unknown")
+    required_action = Column(Text, nullable=True)
+    notes = Column(Text, nullable=True)
+    updated_at = Column(Float(precision=53), default=time.time, nullable=False)
+
+
+class KEVSyncStateRecord(Base):
+    __tablename__ = "kev_sync_state"
+
+    id = Column(String(64), primary_key=True, default="cisa_kev")
+    catalog_title = Column(String(255), nullable=True)
+    catalog_version = Column(String(64), nullable=True)
+    date_released = Column(String(64), nullable=True)
+    catalog_released_at = Column(String(64), nullable=True)
+    last_synced_at = Column(String(64), nullable=True)
+    sync_status = Column(String(64), nullable=False, default="UNINITIALIZED")
+    last_sync_error = Column(String(128), nullable=True)
+    record_count = Column(Integer, nullable=False, default=0)
+    catalog_sha256 = Column(String(64), nullable=True)
+    updated_at = Column(Float(precision=53), default=time.time, nullable=False)

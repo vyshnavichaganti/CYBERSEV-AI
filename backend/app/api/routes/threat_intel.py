@@ -15,6 +15,7 @@ from backend.app.schemas.threat_intel import (
 )
 from backend.app.db.session import get_db
 from backend.app.db.models import ThreatIntelRecord, VulnerabilityRecord, FindingRecord, RiskEvaluationRecord, UserRecord
+from backend.app.services.kev_sync_service import hydrate_kev_client_from_db, sync_kev_catalog_to_db
 from src.threat_intelligence.epss_client import EPSSClient, get_epss_client
 from src.threat_intelligence.kev_client import KEVClient, get_kev_client
 from src.threat_intelligence.cwe_registry import CWERegistry
@@ -44,6 +45,8 @@ def get_threat_intelligence_overview(
     and persisted cached/org-relevant threat intelligence records. Zero fabricated CVEs.
     """
     now_ts = time.time()
+    if isinstance(kev_client, KEVClient) and not kev_client.is_loaded:
+        hydrate_kev_client_from_db(db, kev_client=kev_client, write_local_cache=False)
     kev_summary = kev_client.get_summary()
     kev_count = int(kev_summary.get("total_records", len(getattr(kev_client, "_kev_map", {}) or {})))
     kev_loaded = bool(kev_summary.get("is_loaded", kev_client.is_loaded))
@@ -105,7 +108,7 @@ def get_threat_intelligence_overview(
                 f"sync_is_stale={kev_summary.get('sync_is_stale')}, "
                 f"sync_status={kev_sync_status})."
                 if kev_loaded
-                else f"Local CISA KEV catalog file not found (sync_status={kev_sync_status})."
+                else f"CISA KEV catalog is not synchronized yet (sync_status={kev_sync_status})."
             ),
             "last_synced_at": kev_summary.get("last_synced_at"),
             "catalog_released_at": kev_summary.get("catalog_released_at"),
@@ -234,8 +237,9 @@ def sync_kev_catalog_endpoint(
     kev_client: KEVClient = Depends(get_kev_client),
 ):
     """Triggers an on-demand CISA KEV catalog synchronization (ADMIN only) and returns updated summary."""
-    synced = kev_client.sync_catalog(force=True)
-    summary = kev_client.get_summary()
+    result = sync_kev_catalog_to_db(db, kev_client=kev_client, force=True)
+    summary = result["kev_summary"]
+    synced = bool(result["synced"])
     record_audit_event(
         db=db,
         org_id=current_user.org_id,
@@ -244,15 +248,21 @@ def sync_kev_catalog_endpoint(
         resource_type="threat_intelligence",
         resource_id="cisa_kev",
         metadata={
-            "synced": bool(synced),
+            "synced": synced,
+            "skipped": bool(result.get("skipped", False)),
+            "preserved_existing_catalog": bool(result.get("preserved_existing_catalog", False)),
             "sync_status": summary.get("sync_status"),
             "catalog_released_at": summary.get("catalog_released_at"),
             "last_synced_at": summary.get("last_synced_at"),
-            "last_sync_error": summary.get("last_sync_error"),
+            "last_sync_error": result.get("error") or summary.get("last_sync_error"),
         },
     )
     return {
-        "synced": bool(synced),
+        "synced": synced,
+        "skipped": bool(result.get("skipped", False)),
+        "reason": result.get("reason"),
+        "preserved_existing_catalog": bool(result.get("preserved_existing_catalog", False)),
+        "error": result.get("error"),
         "kev_summary": summary,
     }
 
