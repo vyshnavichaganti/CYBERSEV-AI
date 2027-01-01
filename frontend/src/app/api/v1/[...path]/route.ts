@@ -61,6 +61,7 @@ async function proxyRequest(
       method: req.method,
       headers: forwardHeaders,
       body: hasBody && bodyBuffer && bodyBuffer.byteLength > 0 ? bodyBuffer : undefined,
+      cache: 'no-store',
       redirect: 'manual',
       signal: AbortSignal.timeout(55000),
     });
@@ -71,6 +72,8 @@ async function proxyRequest(
         respHeaders.set(key, value);
       }
     });
+    respHeaders.set('Cache-Control', 'no-store, private, max-age=0');
+    respHeaders.set('Pragma', 'no-cache');
 
     const payload = await upstreamRes.arrayBuffer();
     return new NextResponse(payload, {

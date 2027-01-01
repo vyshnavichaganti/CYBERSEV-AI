@@ -179,6 +179,22 @@ def get_me(current_user: UserRecord = Depends(get_current_user)):
     return _to_user_response(current_user)
 
 
+@router.post("/auth/refresh", response_model=TokenResponse)
+def refresh_access_token(
+    request: Request,
+    current_user: UserRecord = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Issues a fresh Bearer JWT for an already-authenticated active user without creating/altering organizations."""
+    _ = (request, db)
+    token = create_access_token(current_user)
+    return TokenResponse(
+        access_token=token,
+        expires_in_seconds=settings.JWT_EXPIRE_MINUTES * 60,
+        user=_to_user_response(current_user),
+    )
+
+
 @router.get("/auth/users", response_model=List[UserResponse])
 def list_org_users(
     current_user: UserRecord = Depends(require_roles(ROLE_ADMIN)),

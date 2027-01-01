@@ -13,7 +13,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const pathname = usePathname() || '/';
   const router = useRouter();
-  const { authStatus, refreshSession } = useAuth();
+  const { authStatus, sessionExpired, refreshSession } = useAuth();
   // Intentionally treat only '/' and '/login' as public routes.
   // '/health' renders Administrator & Developer Telemetry (/ready DB dialect/latency, cache counts,
   // and /metrics/json runtime counters) and therefore remains gated behind organization authentication;
@@ -23,9 +23,10 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!isPublicRoute && authStatus === 'unauthenticated') {
       const requestedPath = `${pathname}${window.location.search}`;
-      router.replace(`/login?next=${encodeURIComponent(requestedPath)}`);
+      const expiredParam = sessionExpired ? 'reason=expired&' : '';
+      router.replace(`/login?${expiredParam}next=${encodeURIComponent(requestedPath)}`);
     }
-  }, [authStatus, isPublicRoute, pathname, router]);
+  }, [authStatus, isPublicRoute, pathname, router, sessionExpired]);
 
   if (!isPublicRoute && authStatus !== 'authenticated') {
     return (

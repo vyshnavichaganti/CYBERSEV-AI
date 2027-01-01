@@ -1,20 +1,37 @@
 'use client';
 
-import React, { Suspense, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Shell from '@/components/layout/Shell';
 import { Shield, LogIn, UserPlus, AlertCircle, CheckCircle2 } from 'lucide-react';
-import { ApiError, loginUser, registerOrganization } from '@/lib/api';
+import { ApiError, getLastSignedInEmail, loginUser, registerOrganization } from '@/lib/api';
 import { useAuth } from '@/components/auth/AuthProvider';
 
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { authenticate } = useAuth();
+  const { authenticate, sessionExpired } = useAuth();
   const [mode, setMode] = useState<'login' | 'register'>(
     searchParams.get('mode') === 'register' ? 'register' : 'login'
   );
   const [email, setEmail] = useState('');
+  const [rememberedEmail, setRememberedEmail] = useState<string | null>(null);
+  const isExpiredRedirect = sessionExpired || searchParams.get('reason') === 'expired';
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      const saved = getLastSignedInEmail();
+      if (saved) {
+        setRememberedEmail(saved);
+        setEmail((prev) => (prev ? prev : saved));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [password, setPassword] = useState('');
   const [orgName, setOrgName] = useState('');
   const [fullName, setFullName] = useState('');
@@ -111,6 +128,24 @@ function LoginContent() {
           Register Organization
         </button>
       </div>
+
+      {isExpiredRedirect && mode === 'login' && !error && (
+        <div
+          role="status"
+          className="mb-4 p-3 rounded-lg border bg-[#FFFBEB] border-[#FDE68A] text-xs text-[#92400E] flex items-start gap-2"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>
+            Your session expired{rememberedEmail ? ` for ${rememberedEmail}` : ''}. Sign in below to reload your existing organization workspace and persisted data.
+          </span>
+        </div>
+      )}
+
+      {mode === 'register' && (
+        <div className="mb-4 p-3 rounded-lg border bg-[#F4EFE2] border-[#DFD7C5] text-xs text-[#524C40]">
+          Creating a new organization starts an empty workspace. To access previously registered assets, scans, SBOMs, or reports, switch to <strong>Sign In</strong>.
+        </div>
+      )}
 
       {error && (
         <div

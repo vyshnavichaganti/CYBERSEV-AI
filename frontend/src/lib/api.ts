@@ -71,9 +71,10 @@ export class ApiError extends Error {
   }
 }
 
-const DEFAULT_TIMEOUT_MS = 15000;
+const DEFAULT_TIMEOUT_MS = 35000;
 const UPLOAD_TIMEOUT_MS = 60000;
 const TOKEN_STORAGE_KEY = 'cybersev_access_token';
+const LAST_EMAIL_STORAGE_KEY = 'cybersev_last_email';
 let currentUserRequest: { token: string | null; promise: Promise<UserProfile> } | null = null;
 const inFlightGetRequests = new Map<string, Promise<unknown>>();
 
@@ -122,6 +123,33 @@ export function clearAuthToken(): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getLastSignedInEmail(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(LAST_EMAIL_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setLastSignedInEmail(email: string): void {
+  if (typeof window === 'undefined' || !email) return;
+  try {
+    window.localStorage.setItem(LAST_EMAIL_STORAGE_KEY, email);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearLastSignedInEmail(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(LAST_EMAIL_STORAGE_KEY);
   } catch {
     // Ignore storage errors
   }
@@ -331,6 +359,7 @@ export async function loginUser(email: string, password: string): Promise<AuthTo
     'Login failed'
   );
   setAuthToken(data.access_token);
+  setLastSignedInEmail(data.user.email);
   return data;
 }
 
@@ -350,6 +379,22 @@ export async function registerOrganization(payload: {
     'Registration failed'
   );
   setAuthToken(data.access_token);
+  setLastSignedInEmail(data.user.email);
+  return data;
+}
+
+export async function refreshAuthSession(): Promise<AuthTokenResponse> {
+  const data = await requestJson<AuthTokenResponse>(
+    '/auth/refresh',
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: buildHeaders(false),
+    },
+    'Session refresh failed'
+  );
+  setAuthToken(data.access_token);
+  setLastSignedInEmail(data.user.email);
   return data;
 }
 

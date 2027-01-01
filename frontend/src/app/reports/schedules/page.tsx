@@ -20,11 +20,9 @@ import {
   createReportSchedule,
   deleteReportSchedule,
   downloadReportBlob,
-  fetchCurrentUser,
   fetchReportCatalogue,
   fetchReportSchedules,
   fetchScheduleHistory,
-  getAuthToken,
   runReportScheduleNow,
   updateReportSchedule,
 } from '@/lib/api';
@@ -32,14 +30,12 @@ import {
   GeneratedReportItem,
   ReportCatalogueItem,
   ReportScheduleItem,
-  UserProfile,
 } from '@/types/api';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
 import { useAuth } from '@/components/auth/AuthProvider';
 
 export default function ReportSchedulesPage() {
-  const { authStatus } = useAuth();
-  const [user, setUser] = useState<UserProfile | null>(null);
+  const { authStatus, user } = useAuth();
   const [catalogue, setCatalogue] = useState<ReportCatalogueItem[]>([]);
   const [schedules, setSchedules] = useState<ReportScheduleItem[]>([]);
 
@@ -59,11 +55,6 @@ export default function ReportSchedulesPage() {
     setLoading(true);
     setError(null);
     try {
-      let currentUser: UserProfile | null = user;
-      if (!currentUser && getAuthToken()) {
-        currentUser = await fetchCurrentUser();
-        setUser(currentUser);
-      }
       const [cat, scheds] = await Promise.all([
         fetchReportCatalogue(),
         fetchReportSchedules(),
@@ -76,7 +67,7 @@ export default function ReportSchedulesPage() {
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, []);
 
   useEffect(() => {
     if (authStatus !== 'authenticated') return;

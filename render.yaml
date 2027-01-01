@@ -68,7 +68,7 @@ services:
       - key: JWT_ALGORITHM
         value: HS256
       - key: JWT_EXPIRE_MINUTES
-        value: "60"
+        value: "480"
       - key: AUDIT_HMAC_KEY_ID
         value: k1
       - key: JWT_SECRET_KEY

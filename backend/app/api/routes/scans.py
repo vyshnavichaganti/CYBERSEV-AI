@@ -314,7 +314,11 @@ async def retry_ingestion_job(
     )
     if not job:
         raise HTTPException(status_code=404, detail=f"Ingestion job '{scan_id}' not found.")
-    if job.processing_status not in ("Failed", "Partially Completed", "Uploaded"):
+    stale_in_flight = (
+        job.processing_status in ("Validating", "Processing")
+        and (time.time() - float(job.updated_at or 0.0)) > 180.0
+    )
+    if job.processing_status not in ("Failed", "Partially Completed", "Uploaded") and not stale_in_flight:
         raise HTTPException(
             status_code=400,
             detail=f"Job '{scan_id}' is in status '{job.processing_status}' and does not require retry.",

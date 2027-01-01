@@ -22,7 +22,6 @@ import {
   assignFinding,
   decideRiskAcceptance,
   fetchAssignmentHistory,
-  fetchCurrentUser,
   fetchFindingActivity,
   fetchFindingComments,
   fetchFindingDetail,
@@ -32,7 +31,6 @@ import {
   fetchRiskAcceptances,
   fetchScans,
   fetchVerificationHistory,
-  getAuthToken,
   postFindingComment,
   requestRiskAcceptance,
   submitFindingEvidence,
@@ -49,16 +47,16 @@ import {
   RemediationEvidence,
   RiskAcceptanceRequestItem,
   SLAHistoryItem,
-  UserProfile,
   VerificationRecordItem,
 } from '@/types/api';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 export default function RemediationDetailPage() {
+  const { authStatus, user } = useAuth();
   const params = useParams<{ id: string }>();
   const findingId = decodeURIComponent(params.id);
 
-  const [user, setUser] = useState<UserProfile | null>(null);
   const [finding, setFinding] = useState<FindingDetail | null>(null);
   const [assignees, setAssignees] = useState<AssigneeOption[]>([]);
   const [scans, setScans] = useState<IngestionJob[]>([]);
@@ -111,12 +109,6 @@ export default function RemediationDetailPage() {
     setLoading(true);
     setError(null);
     try {
-      let currentUser: UserProfile | null = user;
-      if (!currentUser && getAuthToken()) {
-        currentUser = await fetchCurrentUser();
-        setUser(currentUser);
-      }
-
       const [
         fDetail,
         asgHist,
@@ -153,7 +145,7 @@ export default function RemediationDetailPage() {
       setRiskAcceptances(raList);
       setScans(scanRes.items.filter((j) => j.ingestion_type.startsWith('SCAN_') && j.processing_status !== 'Failed'));
 
-      if (currentUser && (currentUser.role === 'ADMIN' || currentUser.role === 'SECURITY_ANALYST')) {
+      if (user && (user.role === 'ADMIN' || user.role === 'SECURITY_ANALYST')) {
         const users = await fetchRemediationAssignees();
         setAssignees(users);
       }
@@ -166,6 +158,7 @@ export default function RemediationDetailPage() {
   }, [findingId, user]);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     let active = true;
     Promise.resolve().then(() => {
       if (active) void loadAll();
@@ -173,7 +166,7 @@ export default function RemediationDetailPage() {
     return () => {
       active = false;
     };
-  }, [loadAll]);
+  }, [authStatus, loadAll]);
 
   const isAdminOrAnalyst = user?.role === 'ADMIN' || user?.role === 'SECURITY_ANALYST';
   const isAdmin = user?.role === 'ADMIN';

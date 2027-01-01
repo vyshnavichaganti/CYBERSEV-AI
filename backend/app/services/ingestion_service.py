@@ -869,6 +869,41 @@ def _load_payload_from_job(job: IngestionJobRecord) -> Dict[str, Any]:
     return json.loads(raw_bytes.decode("utf-8"))
 
 
+def recover_interrupted_ingestion_jobs(
+    db: Session,
+    *,
+    stale_after_seconds: float = 180.0,
+) -> int:
+    """
+    Marks stalled in-flight ingestion jobs (left behind by a server restart or worker exit)
+    as Failed so users can immediately click Retry from persisted storage without re-uploading.
+    """
+    cutoff = time.time() - float(stale_after_seconds)
+    try:
+        stalled = (
+            db.query(IngestionJobRecord)
+            .filter(
+                IngestionJobRecord.processing_status.in_(["Uploaded", "Validating", "Processing"]),
+                IngestionJobRecord.updated_at < cutoff,
+            )
+            .all()
+        )
+        if not stalled:
+            return 0
+        now_ts = time.time()
+        for job in stalled:
+            job.processing_status = "Failed"
+            job.error_summary = (
+                "Ingestion was interrupted by a server restart before completion; click Retry to re-run from stored artifact."
+            )
+            job.updated_at = now_ts
+        db.commit()
+        return len(stalled)
+    except Exception:
+        db.rollback()
+        return 0
+
+
 def execute_scan_ingestion_job(
     job_id: str,
     session_factory: Any,

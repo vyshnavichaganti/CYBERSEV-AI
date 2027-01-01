@@ -16,24 +16,20 @@ import {
   ApiError,
   downloadReportBlob,
   fetchAssetsPaged,
-  fetchCurrentUser,
   fetchReportCatalogue,
   fetchReportHistory,
   generateReport,
-  getAuthToken,
 } from '@/lib/api';
 import {
   AssetRecord,
   GeneratedReportItem,
   ReportCatalogueItem,
-  UserProfile,
 } from '@/types/api';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
 import { useAuth } from '@/components/auth/AuthProvider';
 
 export default function ReportsPage() {
-  const { authStatus } = useAuth();
-  const [user, setUser] = useState<UserProfile | null>(null);
+  const { authStatus, user } = useAuth();
   const [catalogue, setCatalogue] = useState<ReportCatalogueItem[]>([]);
   const [history, setHistory] = useState<GeneratedReportItem[]>([]);
   const [assets, setAssets] = useState<AssetRecord[]>([]);
@@ -53,11 +49,6 @@ export default function ReportsPage() {
     setLoading(true);
     setError(null);
     try {
-      let currentUser: UserProfile | null = user;
-      if (!currentUser && getAuthToken()) {
-        currentUser = await fetchCurrentUser();
-        setUser(currentUser);
-      }
       const [cat, hist, ast] = await Promise.all([
         fetchReportCatalogue(),
         fetchReportHistory(),
@@ -72,7 +63,7 @@ export default function ReportsPage() {
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, []);
 
   useEffect(() => {
     if (authStatus !== 'authenticated') return;

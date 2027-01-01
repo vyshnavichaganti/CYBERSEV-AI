@@ -4,21 +4,24 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import Shell from '@/components/layout/Shell';
 import SectionTabs from '@/components/layout/SectionTabs';
-import { Package, Upload, RefreshCw, Search, CheckCircle2, HelpCircle } from 'lucide-react';
+import { Package, Upload, RefreshCw, Search, CheckCircle2, HelpCircle, RotateCcw } from 'lucide-react';
 import {
   ApiError,
   fetchAssetsPaged,
   fetchSbomComponents,
   fetchSboms,
+  fetchScans,
+  retryScan,
   uploadSbom,
 } from '@/lib/api';
-import { AssetRecord, SBOMComponent, SBOMDocument } from '@/types/api';
+import { AssetRecord, IngestionJob, SBOMComponent, SBOMDocument } from '@/types/api';
 import { AuthOrErrorBanner } from '@/components/common/AuthOrErrorBanner';
 import { useAuth } from '@/components/auth/AuthProvider';
 
 export default function SbomPage() {
   const { authStatus } = useAuth();
   const [docs, setDocs] = useState<SBOMDocument[]>([]);
+  const [sbomJobs, setSbomJobs] = useState<IngestionJob[]>([]);
   const [assets, setAssets] = useState<AssetRecord[]>([]);
   const [selectedAssetId, setSelectedAssetId] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -35,22 +38,31 @@ export default function SbomPage() {
   const [error, setError] = useState<{ msg: string; status?: number } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const loadDocs = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const loadDocs = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
-      const [sbomRes, assetRes] = await Promise.all([
+      const [sbomRes, assetRes, jobsRes] = await Promise.all([
         fetchSboms({ page: 1, page_size: 30 }),
         fetchAssetsPaged({ page: 1, page_size: 100 }),
+        fetchScans({ page: 1, page_size: 30 }),
       ]);
       setDocs(sbomRes.items);
       setAssets(assetRes.items);
-      setSelectedSbom((prev) => prev ?? (sbomRes.items.length > 0 ? sbomRes.items[0] : null));
+      setSbomJobs(jobsRes.items.filter((j) => j.ingestion_type.startsWith('SBOM_')));
+      setSelectedSbom((prev) => {
+        if (prev && sbomRes.items.some((d) => d.id === prev.id)) return prev;
+        return sbomRes.items.length > 0 ? sbomRes.items[0] : null;
+      });
     } catch (err: unknown) {
-      const status = err instanceof ApiError ? err.status : undefined;
-      setError({ msg: err instanceof Error ? err.message : 'Failed to load SBOMs.', status });
+      if (!silent) {
+        const status = err instanceof ApiError ? err.status : undefined;
+        setError({ msg: err instanceof Error ? err.message : 'Failed to load SBOMs.', status });
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
@@ -96,6 +108,18 @@ export default function SbomPage() {
     };
   }, [authStatus, loadComponents]);
 
+  const hasActiveSbomJobs = sbomJobs.some((j) =>
+    ['Uploaded', 'Validating', 'Processing'].includes(j.processing_status)
+  );
+
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || !hasActiveSbomJobs) return;
+    const timer = setInterval(() => {
+      void loadDocs(true);
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [authStatus, hasActiveSbomJobs, loadDocs]);
+
   async function handleUpload(e: React.FormEvent) {
     e.preventDefault();
     if (!file) return;
@@ -105,16 +129,28 @@ export default function SbomPage() {
     try {
       const job = await uploadSbom(file, selectedAssetId || undefined);
       setNotice(
-        `Processed ${job.source_name} SBOM '${job.filename}' (${job.total_records} raw records).`
+        `Queued ${job.source_name} SBOM job '${job.id}' (${job.filename}, ${job.total_records} raw records). Status updates automatically.`
       );
       setFile(null);
-      setSelectedSbom(null);
-      await loadDocs();
+      await loadDocs(false);
     } catch (err: unknown) {
       const status = err instanceof ApiError ? err.status : undefined;
       setError({ msg: err instanceof Error ? err.message : 'SBOM upload failed.', status });
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function handleRetrySbomJob(jobId: string) {
+    setError(null);
+    setNotice(null);
+    try {
+      const job = await retryScan(jobId);
+      setNotice(`Retry queued for SBOM job '${job.id}'.`);
+      await loadDocs(false);
+    } catch (err: unknown) {
+      const status = err instanceof ApiError ? err.status : undefined;
+      setError({ msg: err instanceof Error ? err.message : 'SBOM retry failed.', status });
     }
   }
 
@@ -134,7 +170,7 @@ export default function SbomPage() {
         </div>
         <button
           type="button"
-          onClick={loadDocs}
+          onClick={() => void loadDocs(false)}
           className="px-3 py-2 rounded-lg bg-[#F7F4EC] border border-[#D4CBB8] text-xs font-semibold flex items-center gap-1.5 hover:bg-[#EAE3D2] self-start"
         >
           <RefreshCw className="w-3.5 h-3.5" />
@@ -149,7 +185,44 @@ export default function SbomPage() {
         </div>
       )}
 
-      {error && <AuthOrErrorBanner error={error.msg} status={error.status} onRetry={loadDocs} />}
+      {error && <AuthOrErrorBanner error={error.msg} status={error.status} onRetry={() => void loadDocs(false)} />}
+
+      {sbomJobs.some((j) => ['Uploaded', 'Validating', 'Processing', 'Failed'].includes(j.processing_status)) && (
+        <div className="card-cream p-4 space-y-2 text-xs">
+          <div className="font-bold text-[#141414]">Recent SBOM Ingestion Queue</div>
+          <div className="space-y-1.5">
+            {sbomJobs
+              .filter((j) => ['Uploaded', 'Validating', 'Processing', 'Failed'].includes(j.processing_status))
+              .slice(0, 5)
+              .map((j) => (
+                <div key={j.id} className="flex flex-wrap items-center justify-between gap-2 p-2 rounded bg-[#F7F4EC] border border-[#E5E0D4]">
+                  <div>
+                    <span className="font-semibold text-[#141414]">{j.filename}</span>{' '}
+                    <span className="font-mono-code text-[10px] text-[#7D7565]">({j.id})</span>
+                    {j.error_summary && (
+                      <div className="text-[11px] text-[#991B1B] mt-0.5">{j.error_summary}</div>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 rounded bg-amber-50 text-[#B7791F] border border-amber-200 font-semibold">
+                      {j.processing_status}
+                    </span>
+                    {j.processing_status === 'Failed' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRetrySbomJob(j.id)}
+                        className="px-2.5 py-1 rounded bg-[#111111] text-[#F7F4EC] inline-flex items-center gap-1"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        Retry
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
 
       {/* Upload SBOM Form */}
       <form onSubmit={handleUpload} className="card-cream p-5 space-y-4">

@@ -1,15 +1,27 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { ApiError, clearAuthToken, fetchCurrentUser, fetchHealth, getAuthToken } from '@/lib/api';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ApiError,
+  clearAuthToken,
+  clearLastSignedInEmail,
+  fetchCurrentUser,
+  fetchHealth,
+  getAuthToken,
+  refreshAuthSession,
+  setLastSignedInEmail,
+} from '@/lib/api';
 import { UserProfile } from '@/types/api';
 
 export type AuthStatus = 'checking' | 'authenticated' | 'unauthenticated' | 'unavailable';
 type ApiStatus = 'ONLINE' | 'DEGRADED' | 'OFFLINE';
 
+const PROACTIVE_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
+
 interface AuthContextValue {
   apiStatus: ApiStatus;
   authStatus: AuthStatus;
+  sessionExpired: boolean;
   user: UserProfile | null;
   authenticate: (profile: UserProfile) => void;
   refreshSession: () => Promise<UserProfile | null>;
@@ -21,7 +33,25 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatus>('checking');
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [apiStatus, setApiStatus] = useState<ApiStatus>('ONLINE');
+  const lastTokenRefreshAtRef = useRef<number>(0);
+
+  const maybeProactiveRefresh = useCallback(async () => {
+    const token = getAuthToken();
+    if (!token) return;
+    const now = Date.now();
+    if (now - lastTokenRefreshAtRef.current < PROACTIVE_REFRESH_INTERVAL_MS) return;
+    lastTokenRefreshAtRef.current = now;
+    try {
+      const refreshed = await refreshAuthSession();
+      if (refreshed?.user) {
+        setUser(refreshed.user);
+      }
+    } catch {
+      // Non-fatal: active session remains valid until expiry or explicit 401 handler.
+    }
+  }, []);
 
   const refreshSession = useCallback(async () => {
     const token = getAuthToken();
@@ -36,29 +66,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const profile = await fetchCurrentUser();
       if (getAuthToken() !== token) return null;
       setUser(profile);
+      setLastSignedInEmail(profile.email);
+      setSessionExpired(false);
       setAuthStatus('authenticated');
+      void maybeProactiveRefresh();
       return profile;
     } catch (error: unknown) {
       if (getAuthToken() !== token) return null;
       if (error instanceof ApiError && error.status === 401) {
         clearAuthToken();
         setUser(null);
+        setSessionExpired(true);
         setAuthStatus('unauthenticated');
       } else {
         setAuthStatus((current) => (current === 'authenticated' ? current : 'unavailable'));
       }
       return null;
     }
-  }, []);
+  }, [maybeProactiveRefresh]);
 
   const authenticate = useCallback((profile: UserProfile) => {
     setUser(profile);
+    setLastSignedInEmail(profile.email);
+    setSessionExpired(false);
+    lastTokenRefreshAtRef.current = Date.now();
     setAuthStatus('authenticated');
   }, []);
 
   const signOut = useCallback(() => {
     clearAuthToken();
+    clearLastSignedInEmail();
     setUser(null);
+    setSessionExpired(false);
+    lastTokenRefreshAtRef.current = 0;
     setAuthStatus('unauthenticated');
   }, []);
 
@@ -73,11 +113,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [refreshSession]);
 
   useEffect(() => {
+    const handleVisibilityOrFocus = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (getAuthToken()) {
+        void maybeProactiveRefresh();
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    return () => {
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [maybeProactiveRefresh]);
+
+  useEffect(() => {
     const handleSessionExpired = (event: Event) => {
       const expiredToken = (event as CustomEvent<{ token?: string }>).detail?.token;
       if (expiredToken && getAuthToken() !== expiredToken) return;
       clearAuthToken();
       setUser(null);
+      setSessionExpired(true);
       setAuthStatus('unauthenticated');
     };
     window.addEventListener('cybersev:session-expired', handleSessionExpired);
@@ -104,8 +160,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ apiStatus, authStatus, user, authenticate, refreshSession, signOut }),
-    [apiStatus, authStatus, user, authenticate, refreshSession, signOut]
+    () => ({ apiStatus, authStatus, sessionExpired, user, authenticate, refreshSession, signOut }),
+    [apiStatus, authStatus, sessionExpired, user, authenticate, refreshSession, signOut]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

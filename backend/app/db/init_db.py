@@ -102,8 +102,10 @@ def init_database(
             db.commit()
 
         from backend.app.services.kev_sync_service import hydrate_kev_client_from_db
+        from backend.app.services.ingestion_service import recover_interrupted_ingestion_jobs
 
         hydrate_kev_client_from_db(db, write_local_cache=True)
+        recover_interrupted_ingestion_jobs(db)
 
         if not seed_demo_data:
             return

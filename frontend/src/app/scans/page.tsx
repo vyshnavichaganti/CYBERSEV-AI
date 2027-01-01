@@ -42,9 +42,11 @@ export default function ScansPage() {
 
   const [errorDrawer, setErrorDrawer] = useState<IngestionErrorListResponse | null>(null);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const [scansRes, assetsRes] = await Promise.all([
         fetchScans({ page: 1, page_size: 30 }),
@@ -54,10 +56,12 @@ export default function ScansPage() {
       setTotal(scansRes.total);
       setAssets(assetsRes.items);
     } catch (err: unknown) {
-      const status = err instanceof ApiError ? err.status : undefined;
-      setError({ msg: err instanceof Error ? err.message : 'Failed to load scans.', status });
+      if (!silent) {
+        const status = err instanceof ApiError ? err.status : undefined;
+        setError({ msg: err instanceof Error ? err.message : 'Failed to load scans.', status });
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
@@ -65,12 +69,24 @@ export default function ScansPage() {
     if (authStatus !== 'authenticated') return;
     let active = true;
     Promise.resolve().then(() => {
-      if (active) void loadData();
+      if (active) void loadData(false);
     });
     return () => {
       active = false;
     };
   }, [authStatus, loadData]);
+
+  const hasActiveJobs = jobs.some((j) =>
+    ['Uploaded', 'Validating', 'Processing'].includes(j.processing_status)
+  );
+
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || !hasActiveJobs) return;
+    const timer = setInterval(() => {
+      void loadData(true);
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [authStatus, hasActiveJobs, loadData]);
 
   async function handleUpload(e: React.FormEvent) {
     e.preventDefault();
@@ -138,7 +154,7 @@ export default function ScansPage() {
         </div>
         <button
           type="button"
-          onClick={loadData}
+          onClick={() => void loadData(false)}
           className="px-3 py-2 rounded-lg bg-[#F7F4EC] border border-[#D4CBB8] text-xs font-semibold flex items-center gap-1.5 hover:bg-[#EAE3D2] self-start"
         >
           <RefreshCw className="w-3.5 h-3.5" />
@@ -153,7 +169,7 @@ export default function ScansPage() {
         </div>
       )}
 
-      {error && <AuthOrErrorBanner error={error.msg} status={error.status} onRetry={loadData} />}
+      {error && <AuthOrErrorBanner error={error.msg} status={error.status} onRetry={() => void loadData(false)} />}
 
       {/* Upload Form */}
       <form onSubmit={handleUpload} className="card-cream p-5 space-y-4">
